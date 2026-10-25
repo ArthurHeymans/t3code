@@ -495,7 +495,7 @@ export function make(
         diffPatch: yield* run(cwd, ["diff", "--git", "--from", base, "--to", jjCommit(head)]),
       };
     }),
-    createFeatureRef: Effect.fnUntraced(function* (cwd, preferredName) {
+    createFeatureRef: Effect.fnUntraced(function* (cwd, preferredName, recordCheckout) {
       const bookmarks = yield* jj.listBookmarks(cwd).pipe(Effect.mapError(mapError(cwd)));
       const name = resolveAutoFeatureBranchName(
         bookmarks
@@ -504,6 +504,7 @@ export function make(
         preferredName,
       );
       yield* jj.createRef({ cwd, refName: name }).pipe(Effect.mapError(mapError(cwd)));
+      yield* recordCheckout(name);
       return name;
     }),
   };

@@ -735,6 +735,15 @@ const make = Effect.gen(function* () {
         input.workspaceStrategy.type === "existing_worktree"
           ? input.workspaceStrategy.worktreePath
           : null;
+      if (input.workspaceStrategy.type === "existing_worktree") {
+        yield* git
+          .validateWorktreePath({
+            cwd: project.workspaceRoot,
+            path: input.workspaceStrategy.worktreePath,
+          })
+          .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+      }
+
       // The agent waits for this LLM call; start it now so it overlaps fetch, checkout and setup.
       const branchName =
         reused === undefined &&

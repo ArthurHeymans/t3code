@@ -7,7 +7,7 @@ import type {
   VcsSwitchRefInput,
   VcsSwitchRefResult,
 } from "@t3tools/contracts";
-import type { GitCommitProgress, GitPushResult, GitVcsDriver } from "./GitVcsDriver.ts";
+import type { GitCommitProgress, GitNothingToCommitError, GitPushResult, GitVcsDriver } from "./GitVcsDriver.ts";
 /** Only the ref/workspace operations exposed by the app, not the Git command service. */
 export type VcsRefOperations = Pick<
   GitVcsDriver["Service"],
@@ -135,7 +135,8 @@ export interface VcsWorkflow {
     readonly paths?: readonly string[];
     readonly timeoutMs?: number;
     readonly progress?: GitCommitProgress;
-  }) => Effect.Effect<{ readonly commitSha: string }, GitCommandError>;
+    readonly unverified?: boolean;
+  }) => Effect.Effect<{ readonly commitSha: string }, GitCommandError | GitNothingToCommitError>;
   readonly publish: (
     cwd: string,
     refName: string | null,
@@ -152,5 +153,6 @@ export interface VcsWorkflow {
   readonly createFeatureRef: (
     cwd: string,
     preferredName: string,
+    recordCheckout: (branch: string) => Effect.Effect<void>,
   ) => Effect.Effect<string, GitCommandError>;
 }

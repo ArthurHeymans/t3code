@@ -74,7 +74,7 @@ it.effect(
               IdAllocator.layer,
               layerNoTrackedFolders,
               Layer.mock(CheckpointStore.CheckpointStore)({
-                isGitRepository: () => Effect.succeed(true),
+                supportsCheckpoints: () => Effect.succeed(true),
                 hasCheckpointRef: () => Effect.succeed(false),
                 captureCheckpoint: () => Effect.fail(captureError),
               }),

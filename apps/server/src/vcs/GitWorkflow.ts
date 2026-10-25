@@ -202,18 +202,30 @@ export function make(git: GitVcsDriver.GitVcsDriver["Service"]): VcsWorkflow {
       git.commit(input.cwd, input.subject, input.body, {
         ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
         ...(input.progress ? { progress: input.progress } : {}),
-        stage: input.paths ? { filePaths: input.paths } : {},
+        stage: {
+          ...(input.paths ? { filePaths: input.paths } : {}),
+          ...(input.unverified ? { unverified: true } : {}),
+        },
       }),
     publish: git.pushCurrentBranch,
     fetch: git.pullCurrentBranch,
     range: git.readRangeContext,
-    createFeatureRef: Effect.fnUntraced(function* (cwd, preferredName) {
+    createFeatureRef: Effect.fnUntraced(function* (cwd, preferredName, recordCheckout) {
       const name = resolveAutoFeatureBranchName(
         yield* git.listLocalBranchNames(cwd),
         preferredName,
       );
       yield* git.createRef({ cwd, refName: name });
-      yield* Effect.scoped(git.switchRef({ cwd, refName: name }));
+      yield* Effect.scoped(git.switchRef({ cwd, refName: name })).pipe(
+        Effect.tap(() => recordCheckout(name)),
+        // A failing post-checkout hook can leave HEAD on the new branch.
+        Effect.tapError(() =>
+          git.readCurrentBranch(cwd).pipe(
+            Effect.flatMap((branch) => branch === name ? recordCheckout(name) : Effect.void),
+            Effect.ignore,
+          ),
+        ),
+      );
       return name;
     }),
   };

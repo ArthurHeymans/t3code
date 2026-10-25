@@ -612,7 +612,7 @@ export const make = Effect.gen(function* () {
           },
           { publish: true },
         );
-        upstreamReads.set(cwd, divergence.details);
+        if (divergence.details) upstreamReads.set(cwd, divergence.details);
       }
     }
     return local;

@@ -135,6 +135,7 @@ function selectProviderContext(
     readonly name: string;
     readonly url: string;
   }>,
+  explicitRepository = false,
 ): SourceControlProvider.SourceControlProviderContext | null {
   const candidates: Array<SourceControlProvider.SourceControlProviderContext> = [];
   for (const remote of remotes) {
@@ -144,11 +145,15 @@ function selectProviderContext(
         provider,
         remoteName: remote.name,
         remoteUrl: remote.url,
+        ...(explicitRepository ? { explicitRepository: true } : {}),
       });
     }
   }
 
   return (
+    (explicitRepository
+      ? candidates.find((candidate) => candidate.remoteName === "upstream")
+      : undefined) ??
     candidates.find((candidate) => candidate.remoteName === "origin") ??
     candidates.find((candidate) => candidate.provider.kind !== "unknown") ??
     candidates[0] ??
@@ -326,7 +331,10 @@ export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWit
               }),
           ),
         );
-        return yield* refineContext(cwd, selectProviderContext(remotes.remotes));
+        return yield* refineContext(
+          cwd,
+          selectProviderContext(remotes.remotes, handle.kind === "jj"),
+        );
       },
     );
 

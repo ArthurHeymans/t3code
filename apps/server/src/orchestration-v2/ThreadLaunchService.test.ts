@@ -241,6 +241,7 @@ function makeHarness(options: HarnessOptions = {}) {
     }),
     Layer.mock(GitWorkflow.GitWorkflowService)({
       repositoryRoot: () => Effect.succeed(project.workspaceRoot),
+      validateWorktreePath: () => Effect.void,
       createWorktree,
       renameBranch,
       fetchWorktreeBaseCommit:
