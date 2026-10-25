@@ -98,6 +98,20 @@ If the other machine's branch has commits this one lacks, the move is refused an
 
 Over a link with less than full access, the thread arrives limited the way that link's delegated work is: it runs at most in the link's mode, and its agent cannot change your other threads there or use that machine's links. Moving it from an app that is also connected to the other machine lifts this. Otherwise open the thread there and choose **Make it a normal thread**.
 
+## Sharing connections with local clients
+
+Connect to your local primary server through `localhost` or `127.0.0.1`, then enable
+**Settings → Connections → Share connections with local clients** to let clients
+such as Emacs discover and use your saved bearer connections. This explicitly
+copies enabled connections and their tokens to that local server, encrypted at rest. Relay credentials and the
+primary connection are excluded. Local clients need administrator read access.
+
+Changes sync while sharing is enabled. Switching sharing off clears the shared
+copy and disconnects attached clients without forgetting your browser connections.
+The server can still listen on `0.0.0.0` or `::` for other devices; sharing is
+restricted to local administrator connections and is unavailable from remote or
+tunnel origins.
+
 ## Manage or revoke access
 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `t3 auth --help`.

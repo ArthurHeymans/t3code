@@ -1,8 +1,10 @@
 import {
   AgentToolsListError,
   GitCommandError,
+  LocalConnectionsError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
+import * as LocalConnections from "./connections/LocalConnections.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -22,7 +24,6 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -1489,6 +1490,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  localCatalogRequest = false,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -1625,6 +1627,14 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      const localConnections = yield* LocalConnections.LocalConnections;
+      const localCatalogGuard = localCatalogRequest
+        ? Effect.void
+        : Effect.fail(
+            new LocalConnectionsError({
+              message: "Connection sharing requires a local connection.",
+            }),
+          );
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
@@ -1961,6 +1971,7 @@ export const layerWsRpc = (
         });
 
         return {
+          localConnections: localCatalogRequest && localConnections.available,
           environment,
           auth,
           cwd: config.cwd,
@@ -2537,6 +2548,12 @@ export const layerWsRpc = (
             workspaceSnapshotsOnDemand: false,
             deferOpenDiscovery: false,
           }),
+        [WS_METHODS.localConnectionsGet]: () =>
+          localCatalogGuard.pipe(Effect.andThen(localConnections.snapshot)),
+        [WS_METHODS.localConnectionsResolve]: ({ environmentId }) =>
+          localCatalogGuard.pipe(Effect.andThen(localConnections.resolve(environmentId))),
+        [WS_METHODS.localConnectionsSubscribe]: () =>
+          Stream.unwrap(localCatalogGuard.pipe(Effect.as(localConnections.changes))),
         [WS_METHODS.serverSearchAcpRegistry]: (input) =>
           acpRegistryCatalog
             .search(input)
@@ -3972,6 +3989,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
+    const localCatalogConfig = yield* ServerConfig.ServerConfig;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
@@ -4060,6 +4078,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              LocalConnections.isLocalConnectionsRequest(request, localCatalogConfig.devUrl),
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.
