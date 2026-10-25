@@ -24,6 +24,7 @@ import {
   type WorktreeKeepWhen,
   type StorageCleanupSettings,
   type TerminalSummary,
+  type StorageCleanupReport,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "./config.ts";
@@ -32,6 +33,8 @@ import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { layerTaskFoldersWithGit } from "./workspace/TaskFolders.testkit.ts";
+import * as JjVcsDriver from "./vcs/JjVcsDriver.ts";
+import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
@@ -337,25 +340,44 @@ const cleanupFixture = (
     worktreeAfterDays: 8,
     worktreeOnDelete: true,
   },
+  vcs: "git" | "jj" = "git",
+  wrapJj?: (jj: JjVcsDriver.JjVcsDriver["Service"]) => JjVcsDriver.JjVcsDriver["Service"],
   sqlOverride?: SqlClient.SqlClient,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
     const git = yield* GitVcsDriver.GitVcsDriver;
+    const jj = yield* JjVcsDriver.JjVcsDriver;
     const repo = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-repo-" }));
     const command = (cwd: string, args: string[]) =>
       git.execute({ operation: "cleanup-test", cwd, args });
-    yield* command(repo, ["init", "-b", "main"]);
-    yield* command(repo, ["config", "user.email", "cleanup@example.test"]);
-    yield* command(repo, ["config", "user.name", "Cleanup test"]);
-    yield* fs.writeFileString(`${repo}/tracked.txt`, "original\n");
-    yield* fs.writeFileString(`${repo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
-    yield* command(repo, ["add", "."]);
-    yield* command(repo, ["commit", "-m", "initial"]);
+    const jjCommand = (cwd: string, args: string[]) =>
+      jj.execute({ operation: "cleanup-test", cwd, args });
     yield* fs.makeDirectory(config.worktreesDir, { recursive: true });
     const worktree = `${config.worktreesDir}/feature`;
-    yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
+    yield* fs.writeFileString(`${repo}/tracked.txt`, "original\n");
+    yield* fs.writeFileString(`${repo}/.gitignore`, ".env\ndist/\nnode_modules/\n");
+    if (vcs === "jj") {
+      yield* jjCommand(repo, ["git", "init", "--colocate"]);
+      // A bookmark on another workspace's mutable @ makes the driver start
+      // the new workspace from its parent, so commit main first.
+      yield* jjCommand(repo, ["commit", "-m", "initial"]);
+      yield* jjCommand(repo, ["bookmark", "create", "main", "-r", "@-"]);
+      yield* jj.createWorktree({
+        cwd: repo,
+        refName: "main",
+        newRefName: "feature",
+        path: worktree,
+      });
+    } else {
+      yield* command(repo, ["init", "-b", "main"]);
+      yield* command(repo, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(repo, ["config", "user.name", "Cleanup test"]);
+      yield* command(repo, ["add", "."]);
+      yield* command(repo, ["commit", "-m", "initial"]);
+      yield* command(repo, ["worktree", "add", "-b", "feature", worktree]);
+    }
     let settings: import("@t3tools/contracts").ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       storageCleanup,
@@ -386,6 +408,7 @@ const cleanupFixture = (
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
+      Effect.provideService(JjVcsDriver.JjVcsDriver, wrapJj ? wrapJj(jj) : jj),
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
         ...git,
         execute: (input) =>
@@ -556,6 +579,8 @@ const cleanupFixture = (
       setTaskFolders: (service: typeof taskFolders) => {
         taskFolders = service;
       },
+      jj,
+      jjCommand,
       setTerminals: (next: TerminalSummary[]) =>
         Effect.sync(() => {
           terminals = next;
@@ -687,6 +712,8 @@ const pausedMeasurementFixture = (storageCleanup?: StorageCleanupSettings) =>
     return { ...fixture, measuring, resume };
   });
 const cleanupTestLayer = GitVcsDriver.layer.pipe(
+  Layer.provideMerge(JjVcsDriver.layer),
+  Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "storage-cleanup-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
@@ -707,6 +734,7 @@ const runCleanupTest = <A, E>(
     | Digest.Digest
     | ServerConfig.ServerConfig
     | GitVcsDriver.GitVcsDriver
+    | JjVcsDriver.JjVcsDriver
     | Path.Path
     | Scope.Scope
   >,
@@ -718,7 +746,7 @@ const legacyCheckpointRef = (threadId: string, turn: number) =>
 const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sql);
+  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, "git", undefined, sql);
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
@@ -4692,3 +4720,242 @@ it.effect("keeps saved usage data when removing a settled checkout", () =>
     }),
   ),
 );
+
+describe("Jujutsu workspace cleanup", () => {
+  const jjEntries = (report: StorageCleanupReport, path: string) =>
+    report.entries.filter((entry) => entry.path === path);
+
+  const withRemote = (fixture: Effect.Success<ReturnType<typeof cleanupFixture>>) =>
+    Effect.gen(function* () {
+      const remote = `${fixture.repo}-remote.git`;
+      yield* fixture.command(fixture.repo, ["init", "--bare", remote]);
+      yield* fixture.jjCommand(fixture.repo, ["git", "remote", "add", "origin", remote]);
+      yield* fixture.jjCommand(fixture.repo, [
+        "git",
+        "push",
+        "--remote",
+        "origin",
+        "--bookmark",
+        "main",
+      ]);
+      yield* fixture.jjCommand(fixture.repo, ["git", "fetch", "--remote", "origin"]);
+    });
+
+  it.effect("removes an inactive workspace whose commits its bookmark keeps", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture(undefined, "jj");
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "removed", reason: "Inactive for 30 days" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+        expect(
+          (yield* fixture.jj.listWorkspaces(fixture.repo)).some(
+            (workspace) => workspace.path === fixture.worktree,
+          ),
+        ).toBe(false);
+      }),
+    ),
+  );
+
+  it.live("keeps a workspace with working-copy edits", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(undefined, "jj");
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/tracked.txt`, "edited\n");
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "kept", reason: "Has uncommitted changes (1 file)" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("keeps commits that only the workspace keeps", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(undefined, "jj");
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/tracked.txt`, "first\n");
+        yield* fixture.jjCommand(fixture.worktree, ["commit", "-m", "first"]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/second.txt`, "second\n");
+        yield* fixture.jjCommand(fixture.worktree, ["commit", "-m", "second"]);
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "kept", reason: "Has commits that only this workspace keeps" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("protects ignored files only under any-local-files", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(undefined, "jj");
+        fixture.setPolicy("any-local-files");
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/.env`, "SECRET=1\n");
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "kept", reason: "Has ignored files (.env)" },
+        ]);
+      }),
+    ),
+  );
+
+  it.live("deletes an ignored directory under the default policy", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(undefined, "jj");
+        yield* fixture.fs.makeDirectory(`${fixture.worktree}/dist`, { recursive: true });
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/dist/bundle.js`, "bundle\n");
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([{ outcome: "removed" }]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+      }),
+    ),
+  );
+
+  it.live.each(["uncommitted-changes", "any-local-files"] as const)(
+    "removes ignored dependency directories under %s",
+    (keepWhen) =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          const fixture = yield* cleanupFixture(undefined, "jj");
+          fixture.setPolicy(keepWhen);
+          yield* fixture.fs.makeDirectory(`${fixture.worktree}/packages/app`, { recursive: true });
+          yield* fixture.fs.writeFileString(
+            `${fixture.worktree}/packages/app/package.json`,
+            "{}\n",
+          );
+          yield* fixture.jjCommand(fixture.worktree, ["commit", "-m", "add package"]);
+          yield* fixture.jjCommand(fixture.worktree, ["bookmark", "set", "feature", "-r", "@-"]);
+          for (const directory of ["node_modules", "packages/app/node_modules"]) {
+            yield* fixture.fs.makeDirectory(`${fixture.worktree}/${directory}`, {
+              recursive: true,
+            });
+            yield* fixture.fs.writeFileString(
+              `${fixture.worktree}/${directory}/output.js`,
+              "output\n",
+            );
+          }
+          const report = yield* fixture.service.runNow;
+          expect(jjEntries(report, fixture.worktree)).toMatchObject([{ outcome: "removed" }]);
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+        }),
+      ),
+  );
+
+  it.live("keeps a workspace ref that resume could not recreate", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(undefined, "jj");
+        const workspace = (yield* fixture.jj.listWorkspaces(fixture.repo)).find(
+          (entry) => entry.path === fixture.worktree,
+        );
+        fixture.setThreads([
+          shell({ branch: `${workspace!.name}@`, worktreePath: fixture.worktree }),
+        ]);
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "kept", reason: "Workspace refs have no bookmark to restore" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("rechecks the working copy after measuring", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        let statusCalls = 0;
+        const fixture = yield* cleanupFixture(undefined, "jj", (driver) => ({
+          ...driver,
+          localStatus: (cwd) =>
+            Effect.gen(function* () {
+              if (++statusCalls === 2) {
+                yield* fs.writeFileString(`${cwd}/late.txt`, "late work\n").pipe(Effect.orDie);
+                yield* driver.execute({
+                  operation: "test.lateCommit",
+                  cwd,
+                  args: ["commit", "-m", "late"],
+                });
+              }
+              return yield* driver.localStatus(cwd);
+            }),
+        }));
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "kept", reason: "Repository or branch changed since check" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("refuses to forget a workspace that changed during removal", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const fixture = yield* cleanupFixture(undefined, "jj", (driver) => ({
+          ...driver,
+          removeWorktree: (input, options) =>
+            Effect.gen(function* () {
+              yield* fs.writeFileString(`${input.path}/late.txt`, "late work\n").pipe(Effect.orDie);
+              yield* driver.execute({
+                operation: "test.lateCommit",
+                cwd: input.path,
+                args: ["commit", "-m", "late"],
+              });
+              return yield* driver.removeWorktree(input, options);
+            }),
+        }));
+        const report = yield* fixture.service.runNow;
+        const [entry] = jjEntries(report, fixture.worktree);
+        expect(entry?.outcome).toBe("failed");
+        expect(entry?.reason).toContain("Workspace changed during removal.");
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+        expect(yield* fixture.fs.exists(`${fixture.worktree}/late.txt`)).toBe(true);
+      }),
+    ),
+  );
+
+  it.live("removes a workspace with nothing beyond the default branch", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(
+          { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeUnchanged: true },
+          "jj",
+        );
+        yield* withRemote(fixture);
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "removed", reason: "No commits beyond the default branch" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(false);
+      }),
+    ),
+  );
+
+  it.live("keeps a workspace with commits beyond the default branch", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(
+          { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeUnchanged: true },
+          "jj",
+        );
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/tracked.txt`, "feature\n");
+        yield* fixture.jjCommand(fixture.worktree, ["commit", "-m", "feature"]);
+        yield* withRemote(fixture);
+        const report = yield* fixture.service.runNow;
+        expect(jjEntries(report, fixture.worktree)).toMatchObject([
+          { outcome: "kept", reason: "Has commits beyond the default branch" },
+        ]);
+        expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
+      }),
+    ),
+  );
+});

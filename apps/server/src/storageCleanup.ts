@@ -61,6 +61,14 @@ import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as CheckpointCaptureIndex from "./vcs/checkpointCaptureIndex.ts";
+import * as JjVcsDriver from "./vcs/JjVcsDriver.ts";
+import {
+  type JjTrunk,
+  inspectJjWorkspace,
+  jjHeadIntegrated,
+  jjHeadUnchanged,
+  resolveJjTrunk,
+} from "./vcs/jjWorktreeCleanup.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "./vcs/GitVcsDriverCore.ts";
 import { isLinkedWorktree, removeLinkedWorktree } from "./vcs/worktreeRemoval.ts";
@@ -336,6 +344,7 @@ const make = Effect.gen(function* () {
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
+  const jj = yield* JjVcsDriver.JjVcsDriver;
   const gitManager = yield* GitManager.GitManager;
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const reconcileBranch = yield* WorktreeBranchSync.makeReconcile;
@@ -390,7 +399,7 @@ const make = Effect.gen(function* () {
   );
 
   const measureWorktree = Effect.fn("storageCleanup.measureWorktree")(
-    function* (worktreePath: string, inspectRepositories: boolean | "plain-folder" = false) {
+    function* (worktreePath: string, inspectRepositories: boolean | "plain-folder" | "jj" = false) {
       const root = yield* fs.realPath(worktreePath);
       const skipped = yield* sharedPnpmVirtualStore(root);
       const incomplete = { bytes: null, reason: "worktree could not be fully inspected" };
@@ -428,7 +437,7 @@ const make = Effect.gen(function* () {
           return false;
         const markers = new Set(names.map((name) => name.toLowerCase()));
         return (
-          markers.has(".git") ||
+          markers.has(".git") || markers.has(".jj") ||
           (markers.has("head") && markers.has("objects") && markers.has("refs"))
         );
       };
@@ -1286,7 +1295,7 @@ const make = Effect.gen(function* () {
       return null;
     });
     const worktreePathReason = Effect.fn("StorageCleanup.worktreePathReason")(function* (
-      worktreePath: string,
+      worktreePath: string, jjRepository?: string,
     ) {
       // Allow symlinked parents, never a symlinked worktree directory.
       const realPath = yield* fs.realPath(worktreePath);
@@ -1295,6 +1304,11 @@ const make = Effect.gen(function* () {
         return "worktree is a symbolic link";
       if (!roots.some((root) => inside(root, realPath)))
         return "outside the managed worktree folder";
+      if (jjRepository !== undefined) {
+        if ((yield* fs.lstat(path.join(worktreePath, ".jj", "repo"))).type !== "File") return "not a linked workspace";
+        const workspaces = yield* jj.listWorkspaces(jjRepository);
+        return workspaces.some((workspace) => pathKey(workspace.path) === pathKey(realPath)) ? null : "workspace is not registered with this repository";
+      }
       const linked = yield* isLinkedWorktree(worktreePath).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       );
@@ -1379,6 +1393,14 @@ const make = Effect.gen(function* () {
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
+    const jjTrunks = new Map<string, JjTrunk | null>();
+    const jjTrunkFor = Effect.fnUntraced(function* (repositoryCwd: string) {
+      const cached = jjTrunks.get(repositoryCwd);
+      if (cached !== undefined) return cached;
+      const trunk = yield* resolveJjTrunk(jj, repositoryCwd);
+      jjTrunks.set(repositoryCwd, trunk);
+      return trunk;
+    });
     const defaultBranches = new Map<string, string | null>();
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
@@ -1487,8 +1509,6 @@ const make = Effect.gen(function* () {
           ),
         );
         if (!exists) return;
-        if (yield* fs.exists(path.join(worktreePath, ".jj")))
-          return keep("Jujutsu workspaces require explicit removal");
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
         if (members.length > 1 && worktreeOwner(members) === undefined)
           return keep(`shared by ${members.length} threads`);
@@ -1758,16 +1778,62 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        const pathReason = yield* worktreePathReason(worktreePath);
+        const repositoryCwd = path.resolve(project.workspaceRoot);
+        const isJj = yield* fs.exists(path.join(worktreePath, ".jj"));
+        const pathReason = yield* worktreePathReason(worktreePath, isJj ? repositoryCwd : undefined);
         if (pathReason !== null) return keep(pathReason);
-        if (yield* containsProjectRoot(worktreePaths, [project, ...snapshot.projects]))
-          return keep("contains a project checkout");
+        if (yield* containsProjectRoot(worktreePaths, [project, ...snapshot.projects])) return keep("contains a project checkout");
+        const branch = thread.branch;
+        if (branch === null) return keep("thread has no branch");
+        if (isJj && branch.endsWith("@")) return keep("workspace refs have no bookmark to restore");
+        const inspectJj = () => inspectJjWorkspace(jj, { cwd: worktreePath, repositoryCwd, branch, keepWhen: settings.worktreeKeepWhen });
+        const jjInspection = isJj ? yield* inspectJj() : null;
+        let jjTrunk: JjTrunk | null = null;
+        let contentInTrunk = false;
+        let headSha: string;
+        if (jjInspection) {
+          if (jjInspection.branchChanged) return keep("repository or branch changed");
+          if (jjInspection.localChanges !== null) return keep(jjInspection.localChanges);
+          if (jjInspection.headSha === null || jjInspection.workingCopySha === null) return keep("workspace has no head commit");
+          headSha = jjInspection.headSha;
+          if (!eligible) {
+            jjTrunk = yield* jjTrunkFor(repositoryCwd);
+            if (jjTrunk === null) return keep("default branch is unavailable");
+            const integrated = yield* jjHeadIntegrated(
+              jj,
+              worktreePath,
+              headSha,
+              jjTrunk.commitSha,
+            );
+            if (
+              unchangedApplies &&
+              (yield* jjHeadUnchanged(jj, worktreePath, jjTrunk.commitSha))
+            ) {
+              eligible = true;
+              contentInTrunk = true;
+              removalReason = "no commits beyond the default branch";
+            } else if (settings.worktreeOnMerge) {
+              const pullRequest = yield* gitManager.branchPullRequest(
+                { cwd: worktreePath, branch },
+                { refresh: true, includeUnpublishedHistory: true },
+              );
+              eligible = storageCleanupPullRequestMerged(pullRequest, {
+                branch,
+                defaultBranch: jjTrunk.branch,
+                headSha,
+                integrated,
+              });
+              if (eligible) removalReason = "pull request was merged";
+            }
+          }
+          if (jjInspection.unbookmarkedWork && !contentInTrunk) return keep("has commits that only this workspace keeps");
+        } else {
         if (yield* branchChanged(worktreePath, thread.branch)) {
           // A deleted owner cannot follow, so its remaining subagents stay on its branch.
           if (!deleted) yield* followBranch(worktreePath);
           return keep("repository or branch changed");
         }
-        const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        headSha = (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" })).commitSha;
         if (!eligible) {
           const repositoryCwd = path.resolve(project.workspaceRoot);
           const remotes = yield* git.execute({
@@ -1848,7 +1914,7 @@ const make = Effect.gen(function* () {
           const ancestor = yield* git.execute({
             operation: "StorageCleanup.integratedBranch",
             cwd: worktreePath,
-            args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
+            args: ["merge-base", "--is-ancestor", headSha, base.commitSha],
             allowNonZeroExit: true,
           });
           const integrated = ancestor.exitCode === 0;
@@ -1876,7 +1942,7 @@ const make = Effect.gen(function* () {
             eligible = storageCleanupPullRequestMerged(pullRequest, {
               branch: thread.branch,
               defaultBranch: branch,
-              headSha: head.commitSha,
+              headSha: headSha,
               integrated,
             });
             if (eligible) removalReason = "pull request was merged";
@@ -1896,18 +1962,18 @@ const make = Effect.gen(function* () {
                 { cwd: worktreePath, branch: parent.branch },
                 { refresh: true, includeHeadRepository: true },
               );
-              const headSha = pullRequest?.headSha;
+              const prHeadSha = pullRequest?.headSha;
               if (
                 pullRequest?.state !== "merged" ||
                 pullRequest.baseRef !== branch ||
-                typeof headSha !== "string" ||
-                !/^[0-9a-f]{40,64}$/i.test(headSha)
+                typeof prHeadSha !== "string" ||
+                !/^[0-9a-f]{40,64}$/i.test(prHeadSha)
               )
                 continue;
               const shipped = yield* git.execute({
                 operation: "StorageCleanup.shippedThroughParent",
                 cwd: worktreePath,
-                args: ["merge-base", "--is-ancestor", head.commitSha, headSha],
+                args: ["merge-base", "--is-ancestor", headSha, prHeadSha],
                 allowNonZeroExit: true,
               });
               eligible = shipped.exitCode === 0;
@@ -1917,28 +1983,54 @@ const make = Effect.gen(function* () {
           if (!eligible && remote === null)
             return keep(integrated ? notDueReason : "has commits beyond the project branch");
         }
+        }
         if (!eligible) return keep(notDueReason);
-        // A full status walks the whole checkout, so only a removable worktree pays for it.
-        const changes = yield* localChangesReason(worktreePath, settings);
-        if (changes !== null) return keep(changes);
+        // A full Git status walks the whole checkout, so only a removable worktree pays for it.
+        if (!jjInspection) {
+          const changes = yield* localChangesReason(worktreePath, settings);
+          if (changes !== null) return keep(changes);
+        }
         const blocked = yield* blockedSinceCheck();
         if (blocked !== null) return keep(blocked);
         // Inspect before the lease; provider startup must not wait for directory traversal.
-        const inspection = yield* measureWorktree(worktreePath, true);
+        const inspection = yield* measureWorktree(worktreePath, isJj ? "jj" : true);
         if (inspection.reason !== null) return keep(inspection.reason);
         const bytes = inspection.bytes;
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
-            const pathReason = yield* worktreePathReason(worktreePath);
+            const pathReason = yield* worktreePathReason(worktreePath, isJj ? repositoryCwd : undefined);
             if (pathReason !== null) return keep(pathReason);
             const blockedWhileMeasuring = yield* blockedSinceCheck();
             if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
+            if (jjInspection) {
+              const finalJjInspection = yield* inspectJj();
+              if (finalJjInspection.branchChanged || finalJjInspection.headSha !== headSha || finalJjInspection.workingCopySha !== jjInspection.workingCopySha) return keep("repository or branch changed since check");
+              if (finalJjInspection.localChanges !== null) return keep(finalJjInspection.localChanges);
+              if (finalJjInspection.unbookmarkedWork && !(jjTrunk && (yield* jjHeadUnchanged(jj, worktreePath, jjTrunk.commitSha)))) return keep("has commits that only this workspace keeps");
+              if (yield* settingsChangedSinceCheck) return keep("settings changed since check");
+          yield* Effect.forEach(
+            [...finalJjInspection.localFiles.untracked, ...finalJjInspection.localFiles.ignored],
+            (relative) => {
+              const target = path.resolve(worktreePath, relative);
+              return target.startsWith(`${worktreePath}${path.sep}`)
+                ? fs.remove(target, { recursive: true }).pipe(Effect.ignore)
+                : Effect.void;
+            },
+            { concurrency: 1, discard: true },
+          );
+          yield* jj.removeWorktree(
+            { cwd: repositoryCwd, path: worktreePath, force: false },
+            finalJjInspection.workingCopySha === null
+              ? {}
+              : { expectedCommitSha: finalJjInspection.workingCopySha },
+          );
+            } else {
             if (yield* branchChanged(worktreePath, thread.branch))
               return keep("repository or branch changed since check");
             if (
               (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" })).commitSha !==
-              head.commitSha
+              headSha
             )
               return keep("commit changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
@@ -1964,6 +2056,7 @@ const make = Effect.gen(function* () {
               execute: git.execute,
               run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+            }
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.

@@ -225,6 +225,7 @@ export class GitManager extends Context.Service<
         readonly confirmTerminal?: boolean;
         /** Also accept a pull request merged inside a fork when the host searched upstream. */
         readonly includeHeadRepository?: boolean;
+        readonly includeUnpublishedHistory?: boolean;
       },
     ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
     /** Whether T3 checked this pull request out onto the branch, which ties it to later threads. */
@@ -1675,6 +1676,7 @@ export const make = Effect.gen(function* () {
       defaultBranch: string | null;
       localBranchExists?: boolean;
       remoteName?: string | null;
+      includeUnpublishedHistory?: boolean;
     },
   ) =>
     [
@@ -1684,6 +1686,7 @@ export const make = Effect.gen(function* () {
       details.defaultBranch ?? "",
       details.localBranchExists === false ? "0" : "1",
       details.remoteName ?? "",
+      details.includeUnpublishedHistory === true ? "1" : "0",
       String(prLookupEpoch(cwd)),
     ].join("\u0000");
   const prLookupFailureStreakByKey = new Map<string, number>();
@@ -1733,7 +1736,9 @@ export const make = Effect.gen(function* () {
         defaultBranch = "",
         branchExists = "1",
         remoteName = "",
+        unpublishedHistory = "0",
       ] = key.split("\u0000");
+      const includeUnpublishedHistory = unpublishedHistory === "1";
       const details = {
         branch,
         upstreamRef: upstreamRef.length > 0 ? upstreamRef : null,
@@ -1782,8 +1787,9 @@ export const make = Effect.gen(function* () {
             probe,
           );
           if (
-            !lookup ||
-            (probe?.published === false && (workflow.kind === "jj" || details.localBranchExists))
+            (!lookup && !includeUnpublishedHistory) ||
+            (probe?.published === false && !includeUnpublishedHistory &&
+              (workflow.kind === "jj" || details.localBranchExists))
           ) {
             return { latest: null, headContext };
           }
@@ -3764,6 +3770,7 @@ export const make = Effect.gen(function* () {
       readonly refresh: boolean;
       readonly freshGitState: boolean;
       readonly includeHeadRepository?: boolean | undefined;
+      readonly includeUnpublishedHistory?: boolean;
     },
   ) {
     const remember = <E>(key: string, read: Effect.Effect<string | null, E>) =>
@@ -3869,6 +3876,7 @@ export const make = Effect.gen(function* () {
       upstreamRef,
       defaultBranch,
       localBranchExists,
+      includeUnpublishedHistory: options.includeUnpublishedHistory === true,
       ...(localBranchExists ? {} : { remoteName }),
     });
     if (options.refresh) {
@@ -3961,6 +3969,7 @@ export const make = Effect.gen(function* () {
       refresh,
       freshGitState,
       includeHeadRepository: options?.includeHeadRepository,
+      includeUnpublishedHistory: options?.includeUnpublishedHistory === true,
     });
     if (
       pullRequest === null ||
@@ -3989,6 +3998,7 @@ export const make = Effect.gen(function* () {
       refresh: false,
       freshGitState: true,
       includeHeadRepository: options?.includeHeadRepository,
+      includeUnpublishedHistory: options?.includeUnpublishedHistory === true,
     });
     settledPrLookupByBranchKey.delete(settledKey);
     if (confirmed !== null && confirmed.state !== "open") {
