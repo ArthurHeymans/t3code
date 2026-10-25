@@ -209,7 +209,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     ),
-    resolve: (id) =>
+    resolve: Effect.fn("LocalConnections.resolve")((id) =>
       guard.pipe(
         Effect.andThen(SubscriptionRef.get(state)),
         Effect.flatMap((document) => {
@@ -220,6 +220,7 @@ const make = Effect.gen(function* () {
           return entry === undefined ? Effect.fail(failure()) : Effect.succeed(entry);
         }),
       ),
+    ),
   });
 });
 export const layer = Layer.effect(LocalConnections, make);

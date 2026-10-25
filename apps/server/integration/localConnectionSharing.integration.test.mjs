@@ -1,6 +1,7 @@
 // Cross-surface integration: load two independent browser modules against the real
 // encrypted catalog service without changing either package's TypeScript project.
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { it, expect } from "@effect/vitest";
 import { afterEach, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -43,7 +44,7 @@ const encodeStatus = Schema.encodeSync(Schema.fromJsonString(LocalConnectionsSta
 const realCatalogLayer = LocalConnections.layer.pipe(
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-two-tab-catalog-" })),
-  Layer.provide(NodeServices.layer),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 afterEach(() => {
   vi.unstubAllGlobals();

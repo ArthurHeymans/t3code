@@ -30,6 +30,7 @@ export function LocalConnectionSharing() {
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the displayed grant in sync with the browser's external connection-sharing registry.
   useEffect(() => {
     let active = true;
     const refresh = () => {

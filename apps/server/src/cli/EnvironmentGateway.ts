@@ -76,6 +76,7 @@ export const makeEnvironmentGateway = Effect.fn("EnvironmentGateway.make")(funct
   const generations = new Map<string, number>();
   let catalog: LocalConnectionsSnapshot = { environments: [] };
   const scope = yield* Effect.service(Scope.Scope);
+  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const stop = (id: string) => {
     const attachment = attachments.get(id);
     attachments.delete(id);
@@ -167,7 +168,7 @@ export const makeEnvironmentGateway = Effect.fn("EnvironmentGateway.make")(funct
               if (line.includes(entry.token)) throw error();
               const record = decode(line);
               if (attachments.get(input.clientEnvironmentId) !== attachment) return;
-              await Effect.runPromise(wrapped(input.clientEnvironmentId, attachment, record), {
+              await runPromise(wrapped(input.clientEnvironmentId, attachment, record), {
                 signal,
               });
             }

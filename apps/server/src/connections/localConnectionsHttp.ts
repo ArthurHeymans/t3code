@@ -53,8 +53,7 @@ const handle = Effect.fn("LocalConnectionsHttp.handle")(
     }
     return HttpServerResponse.empty({ status: 204 });
   },
-  (effect) =>
-    effect.pipe(Effect.catch(() => Effect.succeed(HttpServerResponse.empty({ status: 403 })))),
+  (effect) => effect.pipe(Effect.orElseSucceed(() => HttpServerResponse.empty({ status: 403 }))),
 );
 
 export const localConnectionsRoutes = Layer.mergeAll(

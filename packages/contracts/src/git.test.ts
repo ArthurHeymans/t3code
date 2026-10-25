@@ -8,6 +8,7 @@ import {
   VcsCreateWorktreeInput,
   VcsListRefsInput,
   VcsRef,
+  VcsStatusLocalResult,
 } from "./git.ts";
 import { WorktreeMcpHandoffInput } from "./worktreeMcp.ts";
 import { PullRequestDiffFileContentsInput } from "./pullRequest.ts";
@@ -34,6 +35,20 @@ const decodePullRequestDiffFileContentsInput = Schema.decodeUnknownSync(
 const encodePullRequestDiffFileContentsInput = Schema.encodeUnknownSync(
   PullRequestDiffFileContentsInput,
 );
+const decodeLocalStatus = Schema.decodeUnknownSync(VcsStatusLocalResult);
+
+it("accepts Git status from servers without Jujutsu support", () => {
+  expect(
+    decodeLocalStatus({
+      isRepo: true,
+      hasPrimaryRemote: true,
+      isDefaultRef: false,
+      refName: "feature/test",
+      hasWorkingTreeChanges: false,
+      workingTree: { files: [], insertions: 0, deletions: 0 },
+    }).kind,
+  ).toBe("git");
+});
 
 describe("GitCommandError", () => {
   it("decodes an unknown failure reason as absent", () => {

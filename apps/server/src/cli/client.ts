@@ -192,7 +192,7 @@ const ProjectSearchEntriesInput = Schema.Struct({
  * version-matched command schema; anything that creates threads, changes
  * workspaces, or needs bridge-side state keeps a dedicated operation.
  */
-export const PASSTHROUGH_THREAD_COMMANDS = new Set([
+const PASSTHROUGH_THREAD_COMMANDS = new Set([
   "thread.archive",
   "thread.unarchive",
   "thread.delete",
@@ -395,7 +395,7 @@ export const normalizeModelCatalog = (providers: ServerConfig["providers"]) => {
         provider.unavailableReason || provider.message
           ? singleLine(provider.unavailableReason ?? provider.message ?? "")
           : null,
-      requiresNewThreadForModelChange: provider.requiresNewThreadForModelChange === true,
+      requiresNewThreadForModelChange: false,
       models: provider.models.map((model) => ({
         slug: singleLine(model.slug),
         name: singleLine(model.name),
