@@ -7,6 +7,8 @@ import { type ChangeRequestTerminology, sourceControlClients } from "../sourceCo
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
+import { hasVcsRemoteStatus, supportsVcsWorkflowActions } from "@t3tools/shared/git";
+
 export type GitActionIconName = "commit" | "push" | "pr";
 
 export type GitDialogAction = "commit" | "push" | "create_pr";
@@ -35,6 +37,7 @@ export interface DefaultBranchActionDialogCopy {
 }
 
 export type DefaultBranchConfirmableAction =
+  | "commit"
   | "push"
   | "create_pr"
   | "commit_push"
@@ -42,7 +45,7 @@ export type DefaultBranchConfirmableAction =
 
 export type GitActionRequestInput = Pick<
   GitRunStackedActionInput,
-  "action" | "commitMessage" | "featureBranch" | "filePaths"
+  "action" | "commitMessage" | "featureBranch" | "confirmedDefaultRef" | "filePaths"
 >;
 
 export function changeRequestTerminologyFor(
@@ -59,6 +62,7 @@ export function buildMenuItems(
 ): GitActionMenuItem[] {
   if (!gitStatus) return [];
   const terminology = changeRequestTerminologyFor(gitStatus);
+  if (!supportsVcsWorkflowActions(gitStatus.kind, gitStatus.supportsWorkflowActions)) return [];
 
   const hasBranch = gitStatus.refName !== null;
   const hasChanges = gitStatus.hasWorkingTreeChanges;
@@ -67,6 +71,7 @@ export function buildMenuItems(
   const canPushWithoutUpstream = hasOriginRemote && !gitStatus.hasUpstream;
   const canCommit = !isBusy && hasChanges;
   const canPush =
+    hasVcsRemoteStatus(gitStatus) &&
     !isBusy &&
     hasBranch &&
     !hasChanges &&
@@ -74,6 +79,7 @@ export function buildMenuItems(
     gitStatus.aheadCount > 0 &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
   const canCreatePr =
+    hasVcsRemoteStatus(gitStatus) &&
     !isBusy &&
     hasBranch &&
     !hasOpenPr &&
@@ -143,6 +149,13 @@ export function resolveQuickAction(
     };
   }
 
+  if (!supportsVcsWorkflowActions(gitStatus.kind, gitStatus.supportsWorkflowActions))
+    return {
+      label: "Commit",
+      disabled: true,
+      kind: "show_hint",
+      hint: "This repository does not support source-control actions.",
+    };
   const hasBranch = gitStatus.refName !== null;
   const hasChanges = gitStatus.hasWorkingTreeChanges;
   const hasOpenPr = gitStatus.pr?.state === "open";
@@ -151,13 +164,19 @@ export function resolveQuickAction(
   const isBehind = gitStatus.behindCount > 0;
   const isDiverged = isAhead && isBehind;
   const terminology = changeRequestTerminologyFor(gitStatus);
+  if (gitStatus.kind === "jj" && !hasBranch && hasChanges)
+    return { label: "Commit change", disabled: false, kind: "run_action", action: "commit" };
+  if (!hasVcsRemoteStatus(gitStatus))
+    return hasChanges
+      ? { label: "Commit", disabled: false, kind: "run_action", action: "commit" }
+      : { label: "Push", disabled: true, kind: "show_hint", hint: "Remote status is unavailable." };
 
   if (!hasBranch) {
     return {
       label: resolve(msg("Commit", { $context: "verb, git action" })),
       disabled: true,
       kind: "show_hint",
-      hint: resolve(
+      hint: gitStatus.kind === "jj" ? resolve(msg("Create or select an unambiguous bookmark before publishing.")) : resolve(
         msg(
           "{kind, select, pr {Create and checkout a branch before pushing or opening a PR.} mr {Create and checkout a branch before pushing or opening an MR.} generic {Create and checkout a branch before pushing or opening a change request.} other {Create and checkout a branch before pushing or opening {changeRequest}.}}",
           {
@@ -260,7 +279,7 @@ export function resolveQuickAction(
 
   if (isBehind) {
     return {
-      label: resolve(msg("Pull", { $context: "verb, git action" })),
+      label: gitStatus.kind === "jj" ? resolve(msg("Fetch")) : resolve(msg("Pull", { $context: "verb, git action" })),
       disabled: false,
       kind: "run_pull",
     };
@@ -336,9 +355,10 @@ export function getGitActionDisabledReason(
     return resolve(msg("Commit is currently unavailable."));
   }
 
+  if (!hasVcsRemoteStatus(gitStatus)) return "Remote status is unavailable.";
   if (item.id === "push") {
     if (!hasBranch) {
-      return resolve(msg("Detached HEAD: checkout a branch before pushing."));
+      return gitStatus.kind === "jj" ? resolve(msg("Choose an unambiguous bookmark before pushing.")) : resolve(msg("Detached HEAD: checkout a branch before pushing."));
     }
     if (hasChanges) {
       return resolve(msg("Commit or stash local changes before pushing."));
@@ -361,7 +381,7 @@ export function getGitActionDisabledReason(
     );
   }
   if (!hasBranch) {
-    return resolve(
+    return gitStatus.kind === "jj" ? resolve(msg("Choose an unambiguous bookmark before publishing.")) : resolve(
       msg(
         "{kind, select, pr {Detached HEAD: checkout a branch before creating a PR.} mr {Detached HEAD: checkout a branch before creating an MR.} generic {Detached HEAD: checkout a branch before creating a change request.} other {Detached HEAD: checkout a branch before creating {changeRequest}.}}",
         { kind: changeRequestKind(terminology), changeRequest: terminology.shortLabelWithArticle },
@@ -416,9 +436,11 @@ function changeRequestKind(
 export function requiresDefaultBranchConfirmation(
   action: GitStackedAction,
   isDefaultBranch: boolean,
+  vcsKind?: VcsStatusResult["kind"],
 ): boolean {
   if (!isDefaultBranch) return false;
   return (
+    (action === "commit" && vcsKind === "jj") ||
     action === "push" ||
     action === "create_pr" ||
     action === "commit_push" ||
@@ -437,6 +459,14 @@ export function resolveDefaultBranchActionDialogCopy(
 ): DefaultBranchActionDialogCopy {
   const branchLabel = input.branchName;
   const { shortLabel, shortLabelWithArticle } = input.terminology;
+
+  if (input.action === "commit") {
+    return {
+      title: "Commit to default bookmark?",
+      description: `This action will commit changes and advance the default bookmark${suffix}`,
+      continueLabel: `Commit to ${branchLabel}`,
+    };
+  }
 
   if (input.action === "push" || input.action === "commit_push") {
     if (input.includesCommit) {

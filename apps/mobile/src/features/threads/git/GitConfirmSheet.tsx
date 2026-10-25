@@ -29,10 +29,13 @@ type GitConfirmSheetProps = StaticScreenProps<
     readonly environmentId: string;
     readonly threadId: string;
     readonly confirmAction?: string;
+    readonly commitMessage?: string;
+    readonly filePaths?: readonly string[];
   } & GitRepositoryRouteParams
 >;
 
 const CONFIRMABLE_ACTIONS: ReadonlyArray<DefaultBranchConfirmableAction> = [
+  "commit",
   "push",
   "create_pr",
   "commit_push",
@@ -66,11 +69,12 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   ).changeRequest;
 
   const params = props.route.params;
+  const { commitMessage, filePaths } = params;
 
-  // The route only names the action; what the sheet says about it comes from the checkout.
+  // The sheet describes the current checkout, not the ref at navigation time.
   const confirmAction = CONFIRMABLE_ACTIONS.find((action) => action === params.confirmAction);
   const branchName = gitStatus.data?.refName ?? null;
-  const includesCommit = confirmAction === "commit_push" || confirmAction === "commit_push_pr";
+  const includesCommit = confirmAction === "commit" || confirmAction === "commit_push" || confirmAction === "commit_push_pr";
   const environmentId = params.environmentId ?? "";
   const threadId = params.threadId ?? "";
 
@@ -93,7 +97,12 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   const continuePendingAction = async () => {
     if (!canWriteSourceControl || !confirmAction || !copy) return;
     returnToThread({ environmentId, threadId });
-    await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
+    await gitActions.onRunSelectedThreadGitAction({
+      action: confirmAction,
+      confirmedDefaultRef: true,
+      ...(commitMessage ? { commitMessage } : {}),
+      ...(filePaths ? { filePaths } : {}),
+    });
   };
 
   const movePendingActionToFeatureBranch = useCallback(async () => {
@@ -101,7 +110,12 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     returnToThread({ environmentId, threadId });
 
     if (includesCommit) {
-      await gitActions.onRunSelectedThreadGitAction({ action: confirmAction, featureBranch: true });
+      await gitActions.onRunSelectedThreadGitAction({
+        action: confirmAction,
+        featureBranch: true,
+        ...(commitMessage ? { commitMessage } : {}),
+        ...(filePaths ? { filePaths } : {}),
+      });
       return;
     }
 
@@ -113,8 +127,10 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
     await gitActions.onRunSelectedThreadGitAction({ action: confirmAction });
   }, [
     canCreateFeatureBranch,
+    commitMessage,
     confirmAction,
     copy,
+    filePaths,
     gitActions,
     includesCommit,
     returnToThread,

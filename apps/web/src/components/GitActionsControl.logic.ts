@@ -6,7 +6,7 @@ import type {
   VcsStatusResult,
 } from "@t3tools/contracts";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
-import { isTemporaryWorktreeBranch } from "@t3tools/shared/git";
+import { hasVcsRemoteStatus, isTemporaryWorktreeBranch, supportsVcsWorkflowActions } from "@t3tools/shared/git";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
@@ -127,7 +127,8 @@ export function buildMenuItems(
   hasPrimaryRemote = true,
   resolve: MessageResolver = m,
 ): GitActionMenuItem[] {
-  if (!gitStatus) return [];
+  if (!gitStatus || !supportsVcsWorkflowActions(gitStatus.kind, gitStatus.supportsWorkflowActions))
+    return [];
   const terminology = changeRequestTerminologyFor(gitStatus);
 
   const hasBranch = gitStatus.refName !== null;
@@ -138,12 +139,14 @@ export function buildMenuItems(
   const canPushWithoutUpstream = hasPrimaryRemote && !gitStatus.hasUpstream;
   const canCommit = !isBusy && hasChanges;
   const canPush =
+    hasVcsRemoteStatus(gitStatus) &&
     !isBusy &&
     hasBranch &&
     !isBehind &&
     gitStatus.aheadCount > 0 &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
   const canCreatePr =
+    hasVcsRemoteStatus(gitStatus) &&
     !isBusy &&
     hasBranch &&
     !hasOpenPr &&
@@ -328,13 +331,26 @@ export function resolveQuickAction(
   const isBehind = gitStatus.behindCount > 0;
   const isDiverged = isAhead && isBehind;
   const terminology = changeRequestTerminologyFor(gitStatus);
+  if (!supportsVcsWorkflowActions(gitStatus.kind, gitStatus.supportsWorkflowActions))
+    return {
+      label: "Commit",
+      disabled: true,
+      kind: "show_hint",
+      hint: "This repository does not support source-control actions.",
+    };
+  if (gitStatus.kind === "jj" && !hasBranch && hasChanges)
+    return { label: "Commit change", disabled: false, kind: "run_action", action: "commit" };
+  if (!hasVcsRemoteStatus(gitStatus))
+    return hasChanges
+      ? { label: "Commit", disabled: false, kind: "run_action", action: "commit" }
+      : { label: "Push", disabled: true, kind: "show_hint", hint: "Remote status is unavailable." };
 
   if (!hasBranch) {
     return {
       label: resolve(msg("Commit", { $context: "verb, git action" })),
       disabled: true,
       kind: "show_hint",
-      hint: resolve(
+      hint: gitStatus.kind === "jj" ? resolve(msg("Create or select an unambiguous bookmark before publishing.")) : resolve(
         msg(
           "Create and checkout a ref before pushing or opening a {term, select, mr {merge request} cr {change request} other {pull request}}.",
           { term: changeRequestTermKind(terminology) },
@@ -427,7 +443,7 @@ export function resolveQuickAction(
 
   if (isBehind) {
     return {
-      label: resolve(msg("Pull")),
+      label: gitStatus.kind === "jj" ? resolve(msg("Fetch")) : resolve(msg("Pull")),
       disabled: false,
       kind: "run_pull",
     };
@@ -496,6 +512,13 @@ export function resolveDefaultBranchActionDialogCopy(
   const branch = input.branchName;
   const term = changeRequestTermKind(input.terminology);
 
+  if (input.action === "commit") {
+    return {
+      title: "Commit to default bookmark?",
+      description: `This action will commit changes and advance the default bookmark${suffix}`,
+      continueLabel: `Commit to ${branchLabel}`,
+    };
+  }
   if (input.action === "push" || input.action === "commit_push") {
     if (input.includesCommit) {
       return {

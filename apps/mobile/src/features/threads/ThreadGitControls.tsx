@@ -126,7 +126,10 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const threadId = props.threadId;
   const { gitStatus, gitOperationLabel, onPull, onRunAction } = props;
 
-  const currentBranchLabel = gitStatus?.refName ?? props.currentBranch ?? gt("Detached HEAD");
+  const currentBranchLabel =
+    gitStatus?.refName ??
+    props.currentBranch ??
+    (gitStatus?.kind === "jj" ? gt("Working-copy change") : gt("Detached HEAD"));
   const busy = gitOperationLabel !== null;
   const isRepo = gitStatus?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus?.hasPrimaryRemote ?? false;
@@ -135,10 +138,10 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const quickAction = (() => {
     if (!isRepo) {
       return {
-        label: gt("Git unavailable"),
+        label: gt("Source control unavailable"),
         disabled: true,
         kind: "show_hint" as const,
-        hint: gt("This workspace is not a git repository."),
+        hint: gt("This workspace is not a supported repository."),
       };
     }
     const action = resolveQuickAction(gitStatus, busy, isDefaultRef, hasPrimaryRemote, messages);
@@ -200,6 +203,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
   const runActionWithPrompt = async (input: GitActionRequestInput) => {
     if (!canWriteSourceControl) return;
     const confirmableAction =
+      input.action === "commit" ||
       input.action === "push" ||
       input.action === "create_pr" ||
       input.action === "commit_push" ||
@@ -211,7 +215,7 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       branchName &&
       confirmableAction &&
       !input.featureBranch &&
-      requiresDefaultBranchConfirmation(input.action, isDefaultRef)
+      requiresDefaultBranchConfirmation(input.action, isDefaultRef, gitStatus?.kind)
     ) {
       if (props.hasThread === false) {
         Dialog.alert(

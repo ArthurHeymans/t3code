@@ -390,13 +390,13 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
         if (AsyncResult.isFailure(result)) {
           return result;
         }
-        await refreshSelectedThreadGitStatus({ quiet: true, cwd });
+        const status = await refreshSelectedThreadGitStatus({ quiet: true, cwd });
         reportGitActionResult({
           type: "success",
           title:
             result.value.status === "skipped_up_to_date"
               ? m(msg("Already up to date"))
-              : m(msg("Pulled latest on {branch}", { branch: result.value.refName })),
+              : status?.kind === "jj" ? m(msg("Fetched remote bookmarks")) : m(msg("Pulled latest on {branch}", { branch: result.value.refName })),
         });
         return result;
       },
@@ -415,7 +415,8 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           actionId,
           action: input.action,
           ...(input.commitMessage ? { commitMessage: input.commitMessage } : {}),
-          ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
+          featureBranch: input.featureBranch ?? false,
+          ...(input.confirmedDefaultRef === true ? { confirmedDefaultRef: true } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
           threadId: thread.id,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),

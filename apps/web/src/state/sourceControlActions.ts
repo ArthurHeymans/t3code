@@ -20,6 +20,7 @@ import {
   type SourceControlProviderKind,
   type SourceControlRepositoryVisibility,
   type ThreadId,
+  type VcsDriverKind,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -159,7 +160,7 @@ export function useSourceControlActionRunning(
   );
 }
 
-export function useVcsInitAction(scope: SourceControlActionScope) {
+export function useVcsInitAction(scope: SourceControlActionScope, kind: VcsDriverKind = "git") {
   const init = useAtomCommand(vcsEnvironment.init, { reportFailure: false });
   const action = async () => {
     const target = resolveScope(scope);
@@ -176,7 +177,7 @@ export function useVcsInitAction(scope: SourceControlActionScope) {
     }
     return init({
       environmentId: target.environmentId,
-      input: { cwd: target.cwd },
+      input: { cwd: target.cwd, kind },
     });
   };
   return useAction({ kind: "init", label: msg("Initializing repository"), scope, action });
@@ -212,7 +213,7 @@ export function useVcsPullAction(scope: SourceControlActionScope) {
   };
   return useAction({
     kind: "pull",
-    label: msg("Pulling latest changes..."),
+    label: msg("Fetching remote changes..."),
     scope,
     action,
     onSuccess: status.refresh,

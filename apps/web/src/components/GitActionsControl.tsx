@@ -137,6 +137,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { resolveVcsActionPresentation } from "~/vcsPresentation";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -1059,6 +1060,10 @@ function CheckoutGitActionsControl({
   const isRepo = gitStatus?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus?.hasPrimaryRemote ?? false;
   const gitStatusForActions = gitStatus;
+  const vcsActionPresentation = resolveVcsActionPresentation(
+    gitStatus?.kind,
+    gitStatus?.supportsWorkflowActions,
+  );
   const ignoreWhitespaceSetting = useClientSettings((settings) => settings.diffIgnoreWhitespace);
   const ignoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
@@ -1134,6 +1139,7 @@ function CheckoutGitActionsControl({
   const noneSelected = selectedFiles.length === 0;
 
   const initAction = useVcsInitAction(sourceControlScope);
+  const jjInitAction = useVcsInitAction(sourceControlScope, "jj");
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
   const pullAction = useVcsPullAction(sourceControlScope);
   const isGitActionRunning = useSourceControlActionRunning(
@@ -1229,6 +1235,7 @@ function CheckoutGitActionsControl({
       actionBranch
     ) {
       if (
+        action !== "commit" &&
         action !== "push" &&
         action !== "create_pr" &&
         action !== "commit_push" &&
@@ -1261,6 +1268,7 @@ function CheckoutGitActionsControl({
       action,
       ...(commitMessage ? { commitMessage } : {}),
       ...(featureBranch ? { featureBranch } : {}),
+      ...(skipDefaultBranchPrompt && !featureBranch ? { confirmedDefaultRef: true } : {}),
       ...(filePaths ? { filePaths } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
@@ -1372,7 +1380,7 @@ function CheckoutGitActionsControl({
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt("Pull failed"),
+              title: gitStatusForActions?.kind === "jj" ? gt("Fetch failed") : gt("Pull failed"),
               description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
               timeout: errorToastTiming.timeout,
               ...(threadToastData !== undefined ? { data: threadToastData } : {}),
@@ -1382,10 +1390,10 @@ function CheckoutGitActionsControl({
         }
 
         const pullResult = result.value;
-        const title = pullResult.status === "pulled" ? gt("Pulled") : gt("Already up to date");
+        const title = pullResult.status === "pulled" ? gitStatusForActions?.kind === "jj" ? gt("Fetched") : gt("Pulled") : gt("Already up to date");
         const description =
           pullResult.status === "pulled"
-            ? pullResult.upstreamRef
+            ? gitStatusForActions?.kind === "jj" ? gt("Fetched remote bookmarks") : pullResult.upstreamRef
               ? gt("Updated {ref} from {upstream}", {
                   ref: pullResult.refName,
                   upstream: pullResult.upstreamRef,
@@ -1456,7 +1464,12 @@ function CheckoutGitActionsControl({
   };
 
   const canPublishRepository =
-    canWriteSourceControl && isRepo && gitStatusForActions !== null && !hasPrimaryRemote;
+    canWriteSourceControl &&
+    isRepo &&
+    gitStatusForActions !== null &&
+    !hasPrimaryRemote &&
+    vcsActionPresentation.supportsGitWorkflowActions;
+  const canInitializeJj = serverConfig?.environment.capabilities.jujutsuWorkflows === true;
   const isDetachedHead = gitStatusForActions?.refName === null;
   const isCleanAndBehind =
     gitStatusForActions !== null &&
@@ -1475,9 +1488,9 @@ function CheckoutGitActionsControl({
   const refreshStatusForEmptyMenu = () =>
     requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
 
-  const initializeGit = () => {
+  const initializeRepository = (kind: "git" | "jj") => {
     void (async () => {
-      const result = await initAction.run();
+      const result = await (kind === "jj" ? jjInitAction : initAction).run();
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         return;
       }
@@ -1485,13 +1498,15 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Git initialization failed"),
+          title: gt("Repository initialization failed"),
           description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
     })();
   };
+  const initializeGit = () => initializeRepository("git");
+  const initializeJJ = () => initializeRepository("jj");
   const gitItems = (
     <>
       {gitActionMenuItems.map((item) => {
@@ -1552,7 +1567,7 @@ function CheckoutGitActionsControl({
       ) : null}
       {isDetachedHead && (
         <p className="px-2 py-1.5 text-xs text-warning">
-          {gt(
+          {gitStatusForActions?.kind === "jj" ? gt("Create or select an unambiguous bookmark before publishing.") : gt(
             "Detached HEAD: create and check out a branch to enable push and {term, select, mr {merge request} cr {change request} other {pull request}} actions.",
             { term: changeRequestTermKind(changeRequestTerminology) },
           )}
@@ -1572,20 +1587,45 @@ function CheckoutGitActionsControl({
   return (
     <>
       {!showActions ? null : !isRepo ? (
-        <ThreadDetailsControl
-          size="xs"
-          variant="ghost"
-          part="row"
-          panel
-          disabled={!canWriteSourceControl || initAction.isPending}
-          onClick={initializeGit}
-        >
-          <GitBranchPlusIcon className="size-3.5" aria-hidden />
-          <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
-          </span>
-        </ThreadDetailsControl>
-      ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : (
+        <>
+          <ThreadDetailsControl
+            size="xs"
+            variant="ghost"
+            part="row"
+            panel
+            disabled={!canWriteSourceControl || initAction.isPending}
+            onClick={initializeGit}
+          >
+            <GitBranchPlusIcon className="size-3.5" aria-hidden />
+            <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+              {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
+            </span>
+          </ThreadDetailsControl>
+          {canInitializeJj ? (
+            <ThreadDetailsControl
+              size="xs"
+              variant="ghost"
+              part="row"
+              panel
+              disabled={!canWriteSourceControl || initAction.isPending || jjInitAction.isPending}
+              onClick={initializeJJ}
+            >
+              <GitBranchPlusIcon className="size-3.5" aria-hidden />
+              <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}><T>Initialize JJ</T></span>
+            </ThreadDetailsControl>
+          ) : null}
+        </>
+      ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : !vcsActionPresentation.supportsGitWorkflowActions ? (
+        <Tooltip>
+          <TooltipTrigger render={<ThreadDetailsControl size="xs" variant="ghost" part="row" panel disabled />}>
+            <InfoIcon className="size-3.5" aria-hidden />
+            <span className="ml-0.5">Git actions unavailable</span>
+          </TooltipTrigger>
+          <TooltipPopup side="bottom" className="max-w-80">
+            {vcsActionPresentation.unsupportedGitWorkflowDescription}
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
         <div
           role="group"
           aria-label={

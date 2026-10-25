@@ -228,6 +228,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const runActionWithPrompt = async (input: GitActionRequestInput) => {
     if (!canWriteSourceControl) return;
     const confirmableAction =
+      input.action === "commit" ||
       input.action === "push" ||
       input.action === "create_pr" ||
       input.action === "commit_push" ||
@@ -239,7 +240,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       branchName &&
       confirmableAction &&
       !input.featureBranch &&
-      requiresDefaultBranchConfirmation(input.action, isDefaultRef)
+      requiresDefaultBranchConfirmation(input.action, isDefaultRef, gitStatus.data?.kind)
     ) {
       presentRoute(() =>
         navigation.navigate("GitConfirm", {
