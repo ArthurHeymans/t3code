@@ -6,10 +6,11 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { MenuAction } from "@react-native-menu/menu";
+import { useFocusEffect } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import { type ReactNode, useRef, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import { type ReactNode, useCallback, useRef, useState } from "react";
+import { AppState, Pressable, ScrollView, Text, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -23,6 +24,7 @@ import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   deregisterManagedRelayEnvironmentCommand,
+  refreshManagedRelayEnvironments,
   useManagedRelayEnvironments,
 } from "./managedRelayState";
 
@@ -68,6 +70,15 @@ export function T3ConnectProfilePage() {
   const m = useMessages();
   const locale = useFormattingLocale();
   const environmentsState = useManagedRelayEnvironments();
+  useFocusEffect(
+    useCallback(() => {
+      refreshManagedRelayEnvironments();
+      const subscription = AppState.addEventListener("change", (state) => {
+        if (state === "active") refreshManagedRelayEnvironments();
+      });
+      return () => subscription.remove();
+    }, []),
+  );
   const deregisterEnvironment = useAtomCommand(deregisterManagedRelayEnvironmentCommand, {
     reportFailure: false,
   });
