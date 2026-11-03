@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { Effect, FileSystem, Layer, Path } from "effect";
@@ -40,7 +41,7 @@ it.effect.each([false, true])(
       const host = yield* SourceControlHost.SourceControlHost.pipe(
         Effect.provide(
           ServerSourceControlHost.layer.pipe(
-            Layer.provide(Layer.mock(ServerSettings.ServerSettingsService)({})),
+            Layer.provide(ServerSettings.layerTest()),
             Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
             Layer.provide(
               Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
@@ -75,6 +76,10 @@ it.effect.each([false, true])(
       assert.equal(yield* fs.exists(path.join(cwd, ".git")), colocated);
     }).pipe(
       Effect.scoped,
-      Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+      Effect.provide(
+        VcsProcess.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
     ),
 );

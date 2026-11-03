@@ -1390,15 +1390,22 @@ function CheckoutGitActionsControl({
         }
 
         const pullResult = result.value;
-        const title = pullResult.status === "pulled" ? gitStatusForActions?.kind === "jj" ? gt("Fetched") : gt("Pulled") : gt("Already up to date");
+        const title =
+          pullResult.status === "pulled"
+            ? gitStatusForActions?.kind === "jj"
+              ? gt("Fetched")
+              : gt("Pulled")
+            : gt("Already up to date");
         const description =
           pullResult.status === "pulled"
-            ? gitStatusForActions?.kind === "jj" ? gt("Fetched remote bookmarks") : pullResult.upstreamRef
-              ? gt("Updated {ref} from {upstream}", {
-                  ref: pullResult.refName,
-                  upstream: pullResult.upstreamRef,
-                })
-              : gt("Updated {ref} from upstream", { ref: pullResult.refName })
+            ? gitStatusForActions?.kind === "jj"
+              ? gt("Fetched remote bookmarks")
+              : pullResult.upstreamRef
+                ? gt("Updated {ref} from {upstream}", {
+                    ref: pullResult.refName,
+                    upstream: pullResult.upstreamRef,
+                  })
+                : gt("Updated {ref} from upstream", { ref: pullResult.refName })
             : gt("{ref} is already synchronized.", { ref: pullResult.refName });
         setInlineSuccess({
           title,
@@ -1567,10 +1574,12 @@ function CheckoutGitActionsControl({
       ) : null}
       {isDetachedHead && (
         <p className="px-2 py-1.5 text-xs text-warning">
-          {gitStatusForActions?.kind === "jj" ? gt("Create or select an unambiguous bookmark before publishing.") : gt(
-            "Detached HEAD: create and check out a branch to enable push and {term, select, mr {merge request} cr {change request} other {pull request}} actions.",
-            { term: changeRequestTermKind(changeRequestTerminology) },
-          )}
+          {gitStatusForActions?.kind === "jj"
+            ? gt("Create or select an unambiguous bookmark before publishing.")
+            : gt(
+                "Detached HEAD: create and check out a branch to enable push and {term, select, mr {merge request} cr {change request} other {pull request}} actions.",
+                { term: changeRequestTermKind(changeRequestTerminology) },
+              )}
         </p>
       )}
       {isCleanAndBehind && (
@@ -1611,13 +1620,20 @@ function CheckoutGitActionsControl({
               onClick={initializeJJ}
             >
               <GitBranchPlusIcon className="size-3.5" aria-hidden />
-              <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}><T>Initialize JJ</T></span>
+              <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                <T>Initialize JJ</T>
+              </span>
             </ThreadDetailsControl>
           ) : null}
         </>
-      ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : !vcsActionPresentation.supportsGitWorkflowActions ? (
+      ) : quietEmptyDraft ||
+        (compact &&
+          !gitActionProgress &&
+          !visibleInlineSuccess) ? null : !vcsActionPresentation.supportsGitWorkflowActions ? (
         <Tooltip>
-          <TooltipTrigger render={<ThreadDetailsControl size="xs" variant="ghost" part="row" panel disabled />}>
+          <TooltipTrigger
+            render={<ThreadDetailsControl size="xs" variant="ghost" part="row" panel disabled />}
+          >
             <InfoIcon className="size-3.5" aria-hidden />
             <span className="ml-0.5">Git actions unavailable</span>
           </TooltipTrigger>

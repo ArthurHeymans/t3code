@@ -165,7 +165,7 @@ interface HarnessOptions {
     command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
-  readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
+  readonly supportsCheckpoints?: CheckpointStore.CheckpointStore["Service"]["supportsCheckpoints"];
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -217,7 +217,7 @@ function makeHarness(options: HarnessOptions = {}) {
     Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
     Layer.mock(TerminalManager.TerminalManager)({ close: closeTerminal }),
     Layer.mock(CheckpointStore.CheckpointStore)({
-      isGitRepository: options.isGitRepository ?? (() => Effect.succeed(true)),
+      supportsCheckpoints: options.supportsCheckpoints ?? (() => Effect.succeed(true)),
     }),
     Layer.succeed(ProjectService.ProjectService, {
       create: () => Effect.die("unused"),
@@ -1157,6 +1157,7 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
     });
   const harness = makeHarness({
     git: {
+      repositoryRoot: (cwd) => Effect.succeed(cwd === scratchRoot ? null : cwd),
       validateWorktreePath: (input) =>
         input.cwd === scratchRoot
           ? Effect.fail(notARepository("GitWorkflowService.route", input.cwd))
@@ -1172,9 +1173,8 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
           return Option.some(`/scratch/folder-${claimed.length}`);
         }),
     }),
-    git: { repositoryRoot: (cwd) => Effect.succeed(cwd === scratchRoot ? null : cwd) },
     // The other project is a repository Git cannot read, which must not count as none.
-    isGitRepository: (cwd) =>
+    supportsCheckpoints: (cwd) =>
       cwd === scratchRoot
         ? Effect.succeed(false)
         : Effect.fail(
@@ -4412,7 +4412,7 @@ it.effect.each(["origin/master", ":/initial"])(
 it.effect("runs a person's worktree request in a plain folder with nothing to check out", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
-      isGitRepository: (cwd) => Effect.succeed(cwd !== project.workspaceRoot),
+      supportsCheckpoints: (cwd) => Effect.succeed(cwd !== project.workspaceRoot),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;

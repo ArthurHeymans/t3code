@@ -655,19 +655,20 @@ const fetchEnvironmentDescriptor = Effect.fn("clientBridge.fetchEnvironmentDescr
 });
 
 const readAccessToken = Effect.fn("clientBridge.readAccessToken")(function* (httpBaseUrl: string) {
-  const accessToken = process.env.T3_CLIENT_ACCESS_TOKEN?.trim();
+  const env = yield* HostProcess.Environment;
+  const accessToken = env.T3_CLIENT_ACCESS_TOKEN?.trim();
   if (accessToken !== undefined && accessToken.length > 0) {
-    process.env.T3_CLIENT_ACCESS_TOKEN = "";
+    env.T3_CLIENT_ACCESS_TOKEN = "";
     return accessToken;
   }
-  const pairingToken = process.env.T3_CLIENT_PAIRING_TOKEN?.trim();
+  const pairingToken = env.T3_CLIENT_PAIRING_TOKEN?.trim();
   if (pairingToken === undefined || pairingToken.length === 0) {
     return yield* fail(
       "authentication-required",
       "Set T3_CLIENT_PAIRING_TOKEN to a fresh pairing token or T3_CLIENT_ACCESS_TOKEN to a bearer token.",
     );
   }
-  process.env.T3_CLIENT_PAIRING_TOKEN = "";
+  env.T3_CLIENT_PAIRING_TOKEN = "";
   const platform = yield* HostProcess.Platform;
   const result = yield* bootstrapRemoteBearerSession({
     httpBaseUrl,
@@ -1390,7 +1391,7 @@ const deletedThreadPayload: NormalizedThreadPayload = {
   deleted: true,
 };
 
-export const threadResumeInput = (threadId: typeof ThreadId.Type, snapshotSequence: number) => ({
+export const threadResumeInput = (threadId: ThreadId, snapshotSequence: number) => ({
   threadId,
   afterSequence: snapshotSequence,
   requestCompletionMarker: true as const,
@@ -1563,7 +1564,7 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
 
   const threadProjection = Effect.fn("clientBridge.threadProjection")(function* (
     current: BridgeConnection,
-    threadId: typeof ThreadId.Type,
+    threadId: ThreadId,
   ) {
     const snapshot = yield* fetchEnvironmentBoundedThreadSnapshot({
       prepared: current.prepared,
@@ -2040,6 +2041,12 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
               return;
             }
             const item: OrchestrationV2ShellStreamItem = update.item;
+            if (item.kind === "snapshot-required") {
+              return yield* fail(
+                "shell-snapshot-required",
+                "The server requires a fresh shell snapshot.",
+              );
+            }
             if (item.kind === "synchronized") {
               outputSequence += 1;
               yield* writeRecord({
@@ -2243,7 +2250,7 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
         yield* Deferred.succeed(firstReady, connected);
         yield* monitorConnection(connected).pipe(Effect.forkScoped);
         if (
-          process.env.T3_CLIENT_INTERNAL_CHILD !== "1" &&
+          (yield* HostProcess.Environment).T3_CLIENT_INTERNAL_CHILD !== "1" &&
           connected.config.localConnections === true
         ) {
           environmentsAvailable = yield* connected.session.client[WS_METHODS.localConnectionsGet](

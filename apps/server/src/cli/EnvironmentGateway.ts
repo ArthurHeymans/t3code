@@ -67,6 +67,7 @@ export const makeEnvironmentGateway = Effect.fn("EnvironmentGateway.make")(funct
   resolve: (id: string) => Effect.Effect<LocalConnectionSecret, EnvironmentGatewayError>,
   write: (record: unknown) => Effect.Effect<void, EnvironmentGatewayError>,
 ) {
+  const env = yield* HostProcess.Environment;
   const childArgv = environmentBridgeArgv(
     yield* HostProcess.IsExecutable,
     process.argv[1]!,
@@ -102,7 +103,7 @@ export const makeEnvironmentGateway = Effect.fn("EnvironmentGateway.make")(funct
     });
   const attach = Effect.fn("EnvironmentGateway.attach")(function* (input: typeof AttachInput.Type) {
     if (
-      process.env.T3_CLIENT_INTERNAL_CHILD === "1" ||
+      env.T3_CLIENT_INTERNAL_CHILD === "1" ||
       !input.clientEnvironmentId ||
       input.clientEnvironmentId.length > 200
     )
@@ -133,7 +134,7 @@ export const makeEnvironmentGateway = Effect.fn("EnvironmentGateway.make")(funct
       try: () =>
         NodeChildProcess.spawn(process.execPath, childArgv, {
           env: {
-            ...process.env,
+            ...env,
             T3_CLIENT_ACCESS_TOKEN: entry.token,
             T3_CLIENT_PAIRING_TOKEN: "",
             T3_CLIENT_INTERNAL_CHILD: "1",

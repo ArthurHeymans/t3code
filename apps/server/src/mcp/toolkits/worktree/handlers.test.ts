@@ -125,6 +125,7 @@ const handoffFrom = <A, E>(
             return Layer.mock(GitWorkflowService.GitWorkflowService)({
               localStatus: () =>
                 Effect.succeed({
+                  kind: "git",
                   isRepo: true,
                   hasPrimaryRemote: false,
                   isDefaultRef: true,

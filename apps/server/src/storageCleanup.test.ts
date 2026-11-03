@@ -746,7 +746,12 @@ const legacyCheckpointRef = (threadId: string, turn: number) =>
 const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, "git", undefined, sql);
+  const fixture = yield* cleanupFixture(
+    DEFAULT_SERVER_SETTINGS.storageCleanup,
+    "git",
+    undefined,
+    sql,
+  );
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
@@ -4930,6 +4935,9 @@ describe("Jujutsu workspace cleanup", () => {
           { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeUnchanged: true },
           "jj",
         );
+        fixture.setThreads([
+          shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
+        ]);
         yield* withRemote(fixture);
         const report = yield* fixture.service.runNow;
         expect(jjEntries(report, fixture.worktree)).toMatchObject([
@@ -4947,6 +4955,9 @@ describe("Jujutsu workspace cleanup", () => {
           { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeUnchanged: true },
           "jj",
         );
+        fixture.setThreads([
+          shell({ branch: "feature", worktreePath: fixture.worktree, archivedAt: at(-DAY_MS) }),
+        ]);
         yield* fixture.fs.writeFileString(`${fixture.worktree}/tracked.txt`, "feature\n");
         yield* fixture.jjCommand(fixture.worktree, ["commit", "-m", "feature"]);
         yield* withRemote(fixture);

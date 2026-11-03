@@ -6,7 +6,11 @@ import type {
   VcsStatusResult,
 } from "@t3tools/contracts";
 import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
-import { hasVcsRemoteStatus, isTemporaryWorktreeBranch, supportsVcsWorkflowActions } from "@t3tools/shared/git";
+import {
+  hasVcsRemoteStatus,
+  isTemporaryWorktreeBranch,
+  supportsVcsWorkflowActions,
+} from "@t3tools/shared/git";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
@@ -350,12 +354,15 @@ export function resolveQuickAction(
       label: resolve(msg("Commit", { $context: "verb, git action" })),
       disabled: true,
       kind: "show_hint",
-      hint: gitStatus.kind === "jj" ? resolve(msg("Create or select an unambiguous bookmark before publishing.")) : resolve(
-        msg(
-          "Create and checkout a ref before pushing or opening a {term, select, mr {merge request} cr {change request} other {pull request}}.",
-          { term: changeRequestTermKind(terminology) },
-        ),
-      ),
+      hint:
+        gitStatus.kind === "jj"
+          ? resolve(msg("Create or select an unambiguous bookmark before publishing."))
+          : resolve(
+              msg(
+                "Create and checkout a ref before pushing or opening a {term, select, mr {merge request} cr {change request} other {pull request}}.",
+                { term: changeRequestTermKind(terminology) },
+              ),
+            ),
     };
   }
 
@@ -514,9 +521,13 @@ export function resolveDefaultBranchActionDialogCopy(
 
   if (input.action === "commit") {
     return {
-      title: "Commit to default bookmark?",
-      description: `This action will commit changes and advance the default bookmark${suffix}`,
-      continueLabel: `Commit to ${branchLabel}`,
+      title: resolve(msg("Commit to default bookmark?")),
+      description: resolve(
+        msg('This action will commit changes and advance the default bookmark "{branch}".', {
+          branch,
+        }),
+      ),
+      continueLabel: resolve(msg("Commit to {branch}", { branch })),
     };
   }
   if (input.action === "push" || input.action === "commit_push") {

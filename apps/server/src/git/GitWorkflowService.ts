@@ -32,14 +32,26 @@ export class GitWorkflowService extends Context.Service<
       | "localStatus"
       | "remoteStatus"
     > & {
-      readonly repositoryRoot: (cwd: string) => Effect.Effect<string | null, GitManagerServiceError>;
+      readonly repositoryRoot: (
+        cwd: string,
+      ) => Effect.Effect<string | null, GitManagerServiceError>;
       readonly readStatusRefreshRefs: GitVcsDriver.GitVcsDriver["Service"]["readStatusRefreshRefs"];
       readonly readStatusPoll: GitVcsDriver.GitVcsDriver["Service"]["readStatusPoll"];
       readonly readRefSnapshot: GitVcsDriver.GitVcsDriver["Service"]["readRefSnapshot"];
       readonly headPath: (cwd: string) => Effect.Effect<string | null>;
       readonly resolvePrimaryRemoteName: GitVcsDriver.GitVcsDriver["Service"]["resolvePrimaryRemoteName"];
       readonly resolveDefaultBranchName: GitVcsDriver.GitVcsDriver["Service"]["resolveDefaultBranchName"];
-      readonly upstreamDivergence: (cwd: string) => Effect.Effect<{ readonly refName: string; readonly aheadCount: number; readonly behindCount: number; readonly details?: GitVcsDriver.GitRemoteStatusDetails } | null, GitManagerServiceError>;
+      readonly upstreamDivergence: (
+        cwd: string,
+      ) => Effect.Effect<
+        {
+          readonly refName: string;
+          readonly aheadCount: number;
+          readonly behindCount: number;
+          readonly details?: GitVcsDriver.GitRemoteStatusDetails;
+        } | null,
+        GitManagerServiceError
+      >;
       readonly isRepository: (cwd: string) => Effect.Effect<boolean, GitManagerServiceError>;
       readonly currentBranch: (cwd: string) => Effect.Effect<string | null, GitManagerServiceError>;
       readonly hasCommit: (input: {
@@ -139,44 +151,81 @@ export const make = Effect.gen(function* () {
     repositoryRoot: Effect.fn("GitWorkflowService.repositoryRoot")((cwd) =>
       detect(cwd).pipe(Effect.map((handle) => handle?.repository.rootPath ?? null)),
     ),
-    resolvePrimaryRemoteName: Effect.fn("GitWorkflowService.resolvePrimaryRemoteName")(function* (cwd) {
-      return yield* (yield* workflow(cwd)).primaryRemote(cwd);
-    }),
-    resolveDefaultBranchName: Effect.fn("GitWorkflowService.resolveDefaultBranchName")(function* (cwd, remote) {
-      return yield* (yield* workflow(cwd)).defaultRef(cwd, remote);
-    }),
+    resolvePrimaryRemoteName: Effect.fn("GitWorkflowService.resolvePrimaryRemoteName")(
+      function* (cwd) {
+        return yield* (yield* workflow(cwd)).primaryRemote(cwd);
+      },
+    ),
+    resolveDefaultBranchName: Effect.fn("GitWorkflowService.resolveDefaultBranchName")(
+      function* (cwd, remote) {
+        return yield* (yield* workflow(cwd)).defaultRef(cwd, remote);
+      },
+    ),
     upstreamDivergence: Effect.fn("GitWorkflowService.upstreamDivergence")(function* (cwd) {
       const selected = yield* workflow(cwd);
       if (selected.kind === "jj") {
-        const {local, remote} = yield* selected.state(cwd, { remoteOnly: true, refreshUpstream: false });
-        return local.refName && remote.hasUpstream ? {refName: local.refName, aheadCount: remote.aheadCount, behindCount: remote.behindCount} : null;
+        const { local, remote } = yield* selected.state(cwd, {
+          remoteOnly: true,
+          refreshUpstream: false,
+        });
+        return local.refName && remote.hasUpstream
+          ? {
+              refName: local.refName,
+              aheadCount: remote.aheadCount,
+              behindCount: remote.behindCount,
+            }
+          : null;
       }
       const details = yield* git.statusDetailsRemote(cwd, { refreshUpstream: false });
-      return details.branch && details.hasUpstream ? { refName: details.branch, aheadCount: details.aheadCount, behindCount: details.behindCount, details } : null;
+      return details.branch && details.hasUpstream
+        ? {
+            refName: details.branch,
+            aheadCount: details.aheadCount,
+            behindCount: details.behindCount,
+            details,
+          }
+        : null;
     }),
     readStatusRefreshRefs: Effect.fn("GitWorkflowService.readStatusRefreshRefs")(function* (cwd) {
       return (yield* detect(cwd).pipe(Effect.orElseSucceed(() => null)))?.kind === "git"
         ? yield* git.readStatusRefreshRefs(cwd)
         : null;
     }),
-    readStatusPoll: Effect.fn("GitWorkflowService.readStatusPoll")(function* (cwd, branch, refresh) {
-      return (yield* detect(cwd).pipe(Effect.orElseSucceed(() => null)))?.kind === "git"
-        ? yield* git.readStatusPoll(cwd, branch, refresh)
-        : null;
-    }),
-    readRefSnapshot: Effect.fn("GitWorkflowService.readRefSnapshot")(function* (cwd) {
-      const handle = yield* detect(cwd);
-      if (!handle) return null;
-      if (handle.kind !== "jj") return yield* git.readRefSnapshot(cwd);
-      const result = yield* handle.driver.execute({ operation: "GitWorkflowService.readRefSnapshot", cwd, args: ["op", "log", "--ignore-working-copy", "--limit", "1", "--no-graph", "-T", "id"] });
-      return result.stdout.trim() || null;
-    }, Effect.orElseSucceed(() => null)),
-    headPath: Effect.fn("GitWorkflowService.headPath")(function* (cwd) {
-      if (!(yield* fileSystem.exists(cwd))) return null;
-      if ((yield* detect(cwd))?.kind !== "git") return null;
-      const result = yield* git.execute({ operation: "GitWorkflowService.headPath", cwd, args: ["rev-parse", "--path-format=absolute", "--git-path", "HEAD"], allowNonZeroExit: true });
-      return result.exitCode === 0 ? result.stdout.trim() || null : null;
-    }, Effect.orElseSucceed(() => null)),
+    readStatusPoll: Effect.fn("GitWorkflowService.readStatusPoll")(
+      function* (cwd, branch, refresh) {
+        return (yield* detect(cwd).pipe(Effect.orElseSucceed(() => null)))?.kind === "git"
+          ? yield* git.readStatusPoll(cwd, branch, refresh)
+          : null;
+      },
+    ),
+    readRefSnapshot: Effect.fn("GitWorkflowService.readRefSnapshot")(
+      function* (cwd) {
+        const handle = yield* detect(cwd);
+        if (!handle) return null;
+        if (handle.kind !== "jj") return yield* git.readRefSnapshot(cwd);
+        const result = yield* handle.driver.execute({
+          operation: "GitWorkflowService.readRefSnapshot",
+          cwd,
+          args: ["op", "log", "--ignore-working-copy", "--limit", "1", "--no-graph", "-T", "id"],
+        });
+        return result.stdout.trim() || null;
+      },
+      Effect.orElseSucceed(() => null),
+    ),
+    headPath: Effect.fn("GitWorkflowService.headPath")(
+      function* (cwd) {
+        if (!(yield* fileSystem.exists(cwd))) return null;
+        if ((yield* detect(cwd))?.kind !== "git") return null;
+        const result = yield* git.execute({
+          operation: "GitWorkflowService.headPath",
+          cwd,
+          args: ["rev-parse", "--path-format=absolute", "--git-path", "HEAD"],
+          allowNonZeroExit: true,
+        });
+        return result.exitCode === 0 ? result.stdout.trim() || null : null;
+      },
+      Effect.orElseSucceed(() => null),
+    ),
     hasCommit: Effect.fn("GitWorkflowService.hasCommit")(function* (input) {
       const handle = yield* registry
         .resolve({ cwd: input.cwd })

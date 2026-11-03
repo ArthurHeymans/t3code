@@ -415,10 +415,7 @@ export const layer: Layer.Layer<
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (input: CheckpointStore.CaptureCheckpointInput, baseline = false) {
         const capture = checkpointStore.captureCheckpoint(input);
-        const bounded: Effect.Effect<
-          CheckpointStore.CheckpointRange | null,
-          CheckpointStoreError | Cause.TimeoutError
-        > = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
+        const bounded = baseline ? capture.pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET)) : capture;
         return yield* bounded.pipe(
           Effect.tap(() =>
             Effect.andThen(
@@ -697,7 +694,7 @@ export const layer: Layer.Layer<
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
-            readonly range?: CheckpointStore.CheckpointRange | null;
+            readonly range?: CheckpointStore.CheckpointRange | null | undefined;
           };
           const snapshot: Effect.Effect<Captured, CheckpointStoreError | Cause.TimeoutError> =
             input.cleanHead === undefined

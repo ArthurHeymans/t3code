@@ -436,14 +436,25 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
         .listRemotes(cacheKey.rootPath)
         .pipe(Effect.orElseSucceed(() => null));
       const remotes = new Map(inventory?.remotes.map((remote) => [remote.name, remote.url]));
-      const remote = pickPrimaryRemote(remotes);
-      return remote
-        ? buildRepositoryIdentity({
-            ...remote,
-            originUrl: remotes.get("origin"),
-            rootPath: cacheKey.rootPath,
-          })
-        : null;
+      const remote = pickPrimaryRemote(remotes, "");
+      if (!remote) return null;
+      const resolveUrl = (url: string) =>
+        sshResolvedRemoteUrl(url).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        );
+      const keyUrl = yield* resolveUrl(remote.remoteUrl);
+      const originUrl = remotes.get("origin");
+      const originKeyUrl =
+        originUrl === undefined || originUrl === remote.remoteUrl
+          ? keyUrl
+          : yield* resolveUrl(originUrl);
+      return buildRepositoryIdentity({
+        ...remote,
+        keyUrl,
+        originUrl,
+        originKeyUrl,
+        rootPath: cacheKey.rootPath,
+      });
     }
     return yield* resolveRepositoryIdentityFromCacheKey(cacheKey).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, processRunner),

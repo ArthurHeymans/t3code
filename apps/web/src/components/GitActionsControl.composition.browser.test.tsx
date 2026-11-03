@@ -104,6 +104,7 @@ it("keeps composition Enter in the repository path from publishing", async () =>
 
 it("keeps edits to a retry selection when branch status arrives after the failure", async () => {
   const status: VcsStatusResult = {
+    kind: "git",
     isRepo: true,
     hasPrimaryRemote: false,
     isDefaultRef: true,

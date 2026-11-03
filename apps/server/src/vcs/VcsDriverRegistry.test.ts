@@ -139,6 +139,8 @@ describe("VcsDriverRegistry", () => {
   );
   const makeFailingLayer = (detectOutput: VcsProcess.VcsProcessOutput) =>
     Layer.effect(VcsDriverRegistry.VcsDriverRegistry, VcsDriverRegistry.make).pipe(
+      Layer.provide(GitVcsDriver.layer),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-vcs-registry-" })),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       Layer.provide(
         Layer.mock(VcsProjectConfig.VcsProjectConfig)({

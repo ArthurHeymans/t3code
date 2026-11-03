@@ -73,10 +73,7 @@ export class CheckpointStore extends Context.Service<
   {
     readonly supportsCheckpoints: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
-    /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
-    readonly captureCheckpoint: (
-      input: CaptureCheckpointInput,
-    ) => Effect.Effect<VcsCheckpointRange | null, CheckpointStoreError>;
+    readonly captureCheckpoint: VcsCheckpointOps["captureCheckpoint"];
 
     /**
      * HEAD's commit when the folder matches it exactly: nothing staged, modified or untracked.
@@ -125,7 +122,9 @@ export const make = Effect.gen(function* () {
     return handle.driver.checkpoints satisfies VcsCheckpointOps;
   });
 
-  const supportsCheckpoints: CheckpointStore["Service"]["supportsCheckpoints"] = Effect.fn("CheckpointStore.supportsCheckpoints")(function* (cwd) {
+  const supportsCheckpoints: CheckpointStore["Service"]["supportsCheckpoints"] = Effect.fn(
+    "CheckpointStore.supportsCheckpoints",
+  )(function* (cwd) {
     const handle = yield* vcsRegistry.detect({ cwd });
     if (handle) return handle.driver.checkpoints !== undefined;
     // Read failures are errors for checkpoints, not proof the folder has no repository.

@@ -381,7 +381,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   const onPullSelectedThreadBranch = async () => {
     await runSelectedThreadGitMutation(
       "pull",
-      m(msg("Pulling latest changes")),
+      m(msg("Fetching remote changes")),
       async ({ thread, cwd }) => {
         const result = await pull({
           environmentId: thread.environmentId,
@@ -396,7 +396,9 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           title:
             result.value.status === "skipped_up_to_date"
               ? m(msg("Already up to date"))
-              : status?.kind === "jj" ? m(msg("Fetched remote bookmarks")) : m(msg("Pulled latest on {branch}", { branch: result.value.refName })),
+              : status?.kind === "jj"
+                ? m(msg("Fetched remote bookmarks"))
+                : m(msg("Pulled latest on {branch}", { branch: result.value.refName })),
         });
         return result;
       },

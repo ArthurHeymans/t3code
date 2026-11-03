@@ -176,15 +176,18 @@ export function resolveQuickAction(
       label: resolve(msg("Commit", { $context: "verb, git action" })),
       disabled: true,
       kind: "show_hint",
-      hint: gitStatus.kind === "jj" ? resolve(msg("Create or select an unambiguous bookmark before publishing.")) : resolve(
-        msg(
-          "{kind, select, pr {Create and checkout a branch before pushing or opening a PR.} mr {Create and checkout a branch before pushing or opening an MR.} generic {Create and checkout a branch before pushing or opening a change request.} other {Create and checkout a branch before pushing or opening {changeRequest}.}}",
-          {
-            kind: changeRequestKind(terminology),
-            changeRequest: terminology.shortLabelWithArticle,
-          },
-        ),
-      ),
+      hint:
+        gitStatus.kind === "jj"
+          ? resolve(msg("Create or select an unambiguous bookmark before publishing."))
+          : resolve(
+              msg(
+                "{kind, select, pr {Create and checkout a branch before pushing or opening a PR.} mr {Create and checkout a branch before pushing or opening an MR.} generic {Create and checkout a branch before pushing or opening a change request.} other {Create and checkout a branch before pushing or opening {changeRequest}.}}",
+                {
+                  kind: changeRequestKind(terminology),
+                  changeRequest: terminology.shortLabelWithArticle,
+                },
+              ),
+            ),
     };
   }
 
@@ -279,7 +282,10 @@ export function resolveQuickAction(
 
   if (isBehind) {
     return {
-      label: gitStatus.kind === "jj" ? resolve(msg("Fetch")) : resolve(msg("Pull", { $context: "verb, git action" })),
+      label:
+        gitStatus.kind === "jj"
+          ? resolve(msg("Fetch"))
+          : resolve(msg("Pull", { $context: "verb, git action" })),
       disabled: false,
       kind: "run_pull",
     };
@@ -358,7 +364,9 @@ export function getGitActionDisabledReason(
   if (!hasVcsRemoteStatus(gitStatus)) return "Remote status is unavailable.";
   if (item.id === "push") {
     if (!hasBranch) {
-      return gitStatus.kind === "jj" ? resolve(msg("Choose an unambiguous bookmark before pushing.")) : resolve(msg("Detached HEAD: checkout a branch before pushing."));
+      return gitStatus.kind === "jj"
+        ? resolve(msg("Choose an unambiguous bookmark before pushing."))
+        : resolve(msg("Detached HEAD: checkout a branch before pushing."));
     }
     if (hasChanges) {
       return resolve(msg("Commit or stash local changes before pushing."));
@@ -381,12 +389,17 @@ export function getGitActionDisabledReason(
     );
   }
   if (!hasBranch) {
-    return gitStatus.kind === "jj" ? resolve(msg("Choose an unambiguous bookmark before publishing.")) : resolve(
-      msg(
-        "{kind, select, pr {Detached HEAD: checkout a branch before creating a PR.} mr {Detached HEAD: checkout a branch before creating an MR.} generic {Detached HEAD: checkout a branch before creating a change request.} other {Detached HEAD: checkout a branch before creating {changeRequest}.}}",
-        { kind: changeRequestKind(terminology), changeRequest: terminology.shortLabelWithArticle },
-      ),
-    );
+    return gitStatus.kind === "jj"
+      ? resolve(msg("Choose an unambiguous bookmark before publishing."))
+      : resolve(
+          msg(
+            "{kind, select, pr {Detached HEAD: checkout a branch before creating a PR.} mr {Detached HEAD: checkout a branch before creating an MR.} generic {Detached HEAD: checkout a branch before creating a change request.} other {Detached HEAD: checkout a branch before creating {changeRequest}.}}",
+            {
+              kind: changeRequestKind(terminology),
+              changeRequest: terminology.shortLabelWithArticle,
+            },
+          ),
+        );
   }
   if (!gitStatus.hasUpstream && !hasOriginRemote) {
     return resolve(
@@ -462,9 +475,13 @@ export function resolveDefaultBranchActionDialogCopy(
 
   if (input.action === "commit") {
     return {
-      title: "Commit to default bookmark?",
-      description: `This action will commit changes and advance the default bookmark${suffix}`,
-      continueLabel: `Commit to ${branchLabel}`,
+      title: resolve(msg("Commit to default bookmark?")),
+      description: resolve(
+        msg('This action will commit changes and advance the default bookmark "{branch}".', {
+          branch: branchLabel,
+        }),
+      ),
+      continueLabel: resolve(msg("Commit to {branch}", { branch: branchLabel })),
     };
   }
 

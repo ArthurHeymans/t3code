@@ -7,7 +7,12 @@ import type {
   VcsSwitchRefInput,
   VcsSwitchRefResult,
 } from "@t3tools/contracts";
-import type { GitCommitProgress, GitNothingToCommitError, GitPushResult, GitVcsDriver } from "./GitVcsDriver.ts";
+import type {
+  GitCommitProgress,
+  GitNothingToCommitError,
+  GitPushResult,
+  GitVcsDriver,
+} from "./GitVcsDriver.ts";
 /** Only the ref/workspace operations exposed by the app, not the Git command service. */
 export type VcsRefOperations = Pick<
   GitVcsDriver["Service"],

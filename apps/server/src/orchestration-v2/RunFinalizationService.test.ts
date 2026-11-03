@@ -247,6 +247,7 @@ it.effect("returns from the post-turn refresh without waiting for the PR lookup"
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshLocalStatus: () =>
             Effect.succeed({
+              kind: "git" as const,
               isRepo: true,
               hasPrimaryRemote: true,
               isDefaultRef: false,
@@ -298,6 +299,7 @@ it.effect("replaces a still-running PR lookup when a newer turn finishes", () =>
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshLocalStatus: () =>
             Effect.succeed({
+              kind: "git" as const,
               isRepo: true,
               hasPrimaryRemote: true,
               isDefaultRef: false,
@@ -360,6 +362,7 @@ const layerIdentityRefresh = <R>(
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshLocalStatus: () =>
             Effect.succeed({
+              kind: "git" as const,
               isRepo: true,
               hasPrimaryRemote: true,
               isDefaultRef: true,

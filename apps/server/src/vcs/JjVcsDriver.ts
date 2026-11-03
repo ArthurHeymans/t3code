@@ -998,6 +998,16 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     // JJ checkpoints capture the mutable change itself, without a separate Git HEAD transition.
     listAuthoredPaths: () => Effect.succeed(null),
+    resolveCleanHead: () => Effect.succeed(null),
+    captureHeadCheckpoint: () =>
+      Effect.fail(
+        new VcsUnsupportedOperationError({
+          operation: "JjVcsDriver.checkpoints.captureHeadCheckpoint",
+          kind: "jj",
+          detail: "Jujutsu checkpoints capture the working-copy change directly.",
+        }),
+      ),
+    copyCheckpointRef: () => Effect.succeed(false),
     captureCheckpoint: Effect.fn("JjVcsDriver.checkpoints.captureCheckpoint")(function* (input) {
       const operation = "JjVcsDriver.checkpoints.captureCheckpoint";
       // Every jj command snapshots the working copy first. The resulting @ commit
@@ -1021,6 +1031,7 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
         input.checkpointRef,
         commitId,
       ]);
+      return undefined;
     }),
 
     hasCheckpointRef: (input) =>

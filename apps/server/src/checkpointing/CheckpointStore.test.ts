@@ -129,7 +129,7 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
 
       expect(yield* registry.detect({ cwd: tmp })).toBeNull();
-      const probe = yield* Effect.flip(checkpointStore.isGitRepository(tmp));
+      const probe = yield* Effect.flip(checkpointStore.supportsCheckpoints(tmp));
       expect(probe._tag).toBe("VcsProcessExitError");
     }),
   );

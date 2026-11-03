@@ -205,6 +205,7 @@ function setup(failedBaseRef: string | null) {
   state.config = Atom.make(null);
   state.status = Atom.make(
     AsyncResult.success({
+      kind: "git" as const,
       isRepo: true,
       hasPrimaryRemote: true,
       isDefaultRef: false,
@@ -482,6 +483,7 @@ it("shows a turn's repositories in a folder that is not a Git repository", async
   using context = setup("origin/orphan");
   state.status = Atom.make(
     AsyncResult.success({
+      kind: "unknown" as const,
       isRepo: false,
       hasPrimaryRemote: false,
       isDefaultRef: false,

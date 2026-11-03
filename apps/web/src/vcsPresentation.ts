@@ -30,7 +30,7 @@ const unknownTerms: VcsTerms = {
   currentRefFallback: "checkout",
 };
 
-export function resolveVcsTerms(kind: VcsDriverKind | null | undefined): VcsTerms {
+function resolveVcsTerms(kind: VcsDriverKind | null | undefined): VcsTerms {
   if (kind === "jj") {
     return {
       systemName: "JJ",

@@ -74,7 +74,10 @@ export function GitConfirmSheet(props: GitConfirmSheetProps) {
   // The sheet describes the current checkout, not the ref at navigation time.
   const confirmAction = CONFIRMABLE_ACTIONS.find((action) => action === params.confirmAction);
   const branchName = gitStatus.data?.refName ?? null;
-  const includesCommit = confirmAction === "commit" || confirmAction === "commit_push" || confirmAction === "commit_push_pr";
+  const includesCommit =
+    confirmAction === "commit" ||
+    confirmAction === "commit_push" ||
+    confirmAction === "commit_push_pr";
   const environmentId = params.environmentId ?? "";
   const threadId = params.threadId ?? "";
 

@@ -187,7 +187,7 @@ export function make(git: GitVcsDriver.GitVcsDriver["Service"]): VcsWorkflow {
         .execute({
           cwd,
           operation: "GitWorkflow.recentSubjects",
-          args: ["log", "-n", "20", "--no-merges", "--pretty=format:%s"],
+          args: ["log", "-n", "20", "--no-merges", "--no-show-signature", "--pretty=format:%s"],
         })
         .pipe(Effect.map((result) => result.stdout.trim().split("\n").filter(Boolean))),
     prepareCommit: (cwd, paths) =>
@@ -221,7 +221,7 @@ export function make(git: GitVcsDriver.GitVcsDriver["Service"]): VcsWorkflow {
         // A failing post-checkout hook can leave HEAD on the new branch.
         Effect.tapError(() =>
           git.readCurrentBranch(cwd).pipe(
-            Effect.flatMap((branch) => branch === name ? recordCheckout(name) : Effect.void),
+            Effect.flatMap((branch) => (branch === name ? recordCheckout(name) : Effect.void)),
             Effect.ignore,
           ),
         ),
