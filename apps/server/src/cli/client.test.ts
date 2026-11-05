@@ -883,6 +883,15 @@ describe("stdio client bridge", () => {
       { ...base, id: TurnItemId.make("edit"), type: "file_change", fileName: "src/main.rs" },
       {
         ...base,
+        id: TurnItemId.make("secret"),
+        type: "secret_request",
+        label: "Deployment token",
+        reason: "Publish the build",
+        delivery: "file",
+        secretStatus: "pending",
+      },
+      {
+        ...base,
         id: TurnItemId.make("question"),
         type: "user_input_request",
         requestId: RuntimeRequestId.make("input-1"),
@@ -961,6 +970,28 @@ describe("stdio client bridge", () => {
         sourceItemId: item.id,
       })),
     });
+    expect(normalized.items.find((item) => item.id === "secret")).toMatchObject({
+      label: "Deployment token",
+      text: "Publish the build",
+      secretStatus: "pending",
+      delivery: "file",
+      actionId: "secret",
+    });
+    expect(normalized.attention?.some((item) => item.id === "secret")).toBe(true);
+    expect(normalized.pendingRequestCount).toBe(1);
+    const inherited = normalizeThreadProjection({
+      ...v2Projection,
+      visibleTurnItems: items.map((item, position) => ({
+        item,
+        position,
+        visibility: "inherited" as const,
+        sourceThreadId: item.threadId,
+        sourceItemId: item.id,
+      })),
+    });
+    expect(inherited.items.find((item) => item.id === "secret")?.visibility).toBe("inherited");
+    expect(inherited.attention?.some((item) => item.id === "secret")).toBe(false);
+    expect(inherited.pendingRequestCount).toBe(0);
     expect(normalized.queued).toEqual([
       {
         runId: "run-queued",
@@ -972,7 +1003,7 @@ describe("stdio client bridge", () => {
     ]);
     expect(normalized.thread?.tokenUsage).toEqual({ usedTokens: 1200, maxTokens: 4000 });
     expect(normalized.items[0]).toMatchObject({ type: "file_change", path: "src/main.rs" });
-    expect(normalized.items[1]?.questions).toEqual([
+    expect(normalized.items.find((item) => item.id === "question")?.questions).toEqual([
       {
         id: "q1",
         header: "Scope",

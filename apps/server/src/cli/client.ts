@@ -25,6 +25,7 @@ import {
   mergeShellSnapshotProjects,
 } from "@t3tools/client-runtime/state/shell-reducer";
 import { applyOrchestrationV2ProjectionEvent } from "@t3tools/client-runtime/state/orchestration-v2-projection";
+import { secretRequestFailureMessage } from "@t3tools/client-runtime/secret-request";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { modelSelectionCommandType } from "@t3tools/shared/model";
 import {
@@ -44,6 +45,7 @@ import {
   type ProjectMutation,
   ProviderApprovalDecision,
   RunId,
+  SecretRequestAnswerInput,
   TrimmedNonEmptyString,
   WS_METHODS,
   ProviderInteractionMode,
@@ -257,6 +259,7 @@ export const registerProject = Effect.fn("clientBridge.registerProject")(functio
 const decodeThreadSendInput = Schema.decodeUnknownEffect(ThreadSendInput);
 const decodeThreadInterruptInput = Schema.decodeUnknownEffect(ThreadInterruptInput);
 const decodeThreadApprovalInput = Schema.decodeUnknownEffect(ThreadApprovalInput);
+const decodeSecretRequestAnswerInput = Schema.decodeUnknownEffect(SecretRequestAnswerInput);
 const decodeThreadModelSelectionInput = Schema.decodeUnknownEffect(ThreadModelSelectionInput);
 const decodeThreadRuntimeModeInput = Schema.decodeUnknownEffect(ThreadRuntimeModeInput);
 const decodeThreadInteractionModeInput = Schema.decodeUnknownEffect(ThreadInteractionModeInput);
@@ -460,6 +463,9 @@ interface NormalizedThreadItem {
   readonly path?: string;
   /** Structured questions for pending user-input requests. */
   readonly questions?: ReadonlyArray<NormalizedUserInputQuestion>;
+  readonly secretStatus?: "pending" | "saved" | "declined" | "cancelled";
+  readonly delivery?: "file";
+  readonly visibility?: "local" | "inherited" | "synthetic";
 }
 
 interface NormalizedUserInputQuestion {
@@ -995,6 +1001,13 @@ const normalizeTurnItem = (item: OrchestrationV2TurnItem): NormalizedThreadItem 
         item.explanation ?? null,
         item.steps.map((step) => `${planStepMarker(step.status)} ${step.text}`).join("\n"),
       );
+    case "secret_request":
+      return {
+        ...base(item.label, item.reason),
+        actionId: item.id,
+        secretStatus: item.secretStatus,
+        ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
+      };
     case "user_input_request":
       return {
         ...base(
@@ -1215,14 +1228,19 @@ export const normalizeThreadProjection = (
   );
   const normalize = threadItemNormalizer(projection);
   const pending = projection.runtimeRequests.filter((request) => request.status === "pending");
+  const pendingSecrets = projection.visibleTurnItems.filter(
+    ({ item, visibility }) =>
+      visibility === "local" && item.type === "secret_request" && item.secretStatus === "pending",
+  );
   const pendingIds = new Set(pending.map((request) => request.id));
   // Attention is independent of the recent-history window. Keep this list
   // separately bounded, and retain the full count when details are unavailable.
   const attention = projection.visibleTurnItems
     .filter(
       ({ item }) =>
-        (item.type === "approval_request" || item.type === "user_input_request") &&
-        pendingIds.has(item.requestId),
+        ((item.type === "approval_request" || item.type === "user_input_request") &&
+          pendingIds.has(item.requestId)) ||
+        pendingSecrets.some((row) => row.item.id === item.id),
     )
     .slice(-20)
     .map(({ item }) => {
@@ -1235,14 +1253,20 @@ export const normalizeThreadProjection = (
       };
     });
   const olderInWindow = projection.visibleTurnItems.length > visible.length;
-  const budgeted = budgetItems(visible.map((row) => normalize(row.item)));
+  const budgeted = budgetItems(
+    visible.map((row) => ({
+      ...normalize(row.item),
+      visibility: row.visibility,
+    })),
+  );
   const items = budgeted.items;
   const payload: NormalizedThreadPayload = {
     thread: {
       id: singleLine(projection.thread.id, 4_000),
       projectId: singleLine(projection.thread.projectId, 4_000),
       title: singleLine(projection.thread.title),
-      status: normalizeProjectionStatus(projection),
+      status:
+        pendingSecrets.length > 0 ? "waiting-approval" : normalizeProjectionStatus(projection),
       provider: singleLine(projection.thread.providerInstanceId),
       model: singleLine(projection.thread.modelSelection.model),
       modelSelection: projection.thread.modelSelection,
@@ -1262,7 +1286,7 @@ export const normalizeThreadProjection = (
     },
     items,
     attention,
-    pendingRequestCount: pending.length,
+    pendingRequestCount: pending.length + pendingSecrets.length,
     queued: queuedRuns(projection),
     hasOlderHistory: olderInWindow || serverHasOlderHistory,
     truncated: olderInWindow || budgeted.clipped,
@@ -1327,7 +1351,12 @@ export const serveThreadHistory = Effect.fn("clientBridge.serveThreadHistory")(f
   }
   const normalize = threadItemNormalizer(state.projection);
   const start = Math.max(0, segment.rows.length - MAX_THREAD_ITEMS);
-  const { items } = budgetItems(segment.rows.slice(start).map((row) => normalize(row.item)));
+  const { items } = budgetItems(
+    segment.rows.slice(start).map((row) => ({
+      ...normalize(row.item),
+      visibility: row.visibility,
+    })),
+  );
   let dropped = 0;
   while (Buffer.byteLength(encodeJson(items), "utf8") > 700_000 && items.length > 1) {
     items.shift();
@@ -1620,6 +1649,7 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
             threadLifecycle: true,
             composerCompletion: true,
             projectRegistration: true,
+            secretRequests: true,
           },
         };
       case "model.catalog":
@@ -1688,6 +1718,13 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
           threadId: input.threadId,
           runId: activeRun.id,
         });
+      }
+      case "thread.secret.respond": {
+        const input = yield* decodeSecretRequestAnswerInput(message.input).pipe(
+          Effect.mapError(() => fail("invalid-input", "Invalid secret request answer.")),
+        );
+        yield* current.session.client[WS_METHODS.secretsAnswerRequest](input);
+        return { answered: true };
       }
       case "thread.approval.respond": {
         const input = yield* decodeThreadApprovalInput(message.input).pipe(
@@ -1917,7 +1954,10 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
             id: message.id,
             error: {
               code: "request-failed",
-              message: safeErrorMessage(Cause.squash(cause), preparedSecrets(current.prepared)),
+              message:
+                message.operation === "thread.secret.respond"
+                  ? secretRequestFailureMessage(Cause.squash(cause))
+                  : safeErrorMessage(Cause.squash(cause), preparedSecrets(current.prepared)),
             },
           }),
         onSuccess: (result) => writeRecord({ kind: "response", id: message.id, result }),
@@ -1942,7 +1982,10 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
           fail("shell-snapshot-failed", safeErrorMessage(cause, preparedSecrets(current.prepared))),
         ),
       );
-      const latest = yield* Ref.make(snapshot);
+      if (!("snapshotSequence" in snapshot)) {
+        return yield* fail("shell-snapshot-failed", "Expected a full shell snapshot on connect.");
+      }
+      const latest = yield* Ref.make<OrchestrationV2ShellSnapshot>(snapshot);
       let basePayload = normalizeShellSnapshot(snapshot);
       const stats = new Map<string, VcsStatusLocalResult>();
       const watchers = new Map<string, Fiber.Fiber<void, never>>();
@@ -2287,6 +2330,7 @@ const runClientBridge = Effect.fn("clientBridge.run")(function* () {
             threadLifecycle: true,
             composerCompletion: true,
             projectRegistration: true,
+            secretRequests: true,
             terminal: false,
             environments: environmentsAvailable,
             serverEnvironmentId: connected.config.environment.environmentId,
