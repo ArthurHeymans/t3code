@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -106,6 +108,80 @@ function layer(input: {
 }
 
 describe("ReviewService", () => {
+  it.live.each(["--colocate", "--no-colocate"] as const)(
+    "reviews a jj workspace through the service (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-review-jj-" });
+        yield* Effect.gen(function* () {
+          const runner = yield* VcsProcess.VcsProcess;
+          const run = (command: string, args: string[]) =>
+            runner.run({ cwd, command, args, operation: "test.review" });
+          const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+          const nested = `${cwd}/nested`;
+          yield* fs.makeDirectory(nested);
+          if (mode === "--colocate") {
+            yield* run("git", ["init"]);
+            assert.equal((yield* registry.detect({ cwd: nested }))?.kind, "git");
+          }
+          yield* run("jj", ["git", "init", mode]);
+          assert.equal((yield* registry.detect({ cwd: nested }))?.kind, "jj");
+          yield* fs.writeFileString(`${cwd}/base.txt`, "base\n");
+          yield* run("jj", ["commit", "-m", "base"]);
+          yield* run("jj", ["bookmark", "create", "main", "-r", "@-"]);
+          yield* fs.writeFileString(`${cwd}/feature.txt`, "feature\n");
+          yield* run("jj", ["commit", "-m", "feature"]);
+          yield* fs.writeFileString(`${cwd}/dirty.txt`, "working copy\n");
+          const review = yield* ReviewService.ReviewService;
+          const preview = yield* review.getDiffPreview({ cwd, sourceKind: "working-tree" });
+          assert.deepEqual(
+            preview.sources.map((source) => source.kind),
+            ["working-tree"],
+          );
+          assert.include(preview.sources[0]!.diff, "+working copy");
+          assert.notInclude(preview.sources[0]!.diff, "feature.txt");
+          const history = yield* review.getBranchCommits({ cwd, baseRef: "main" });
+          const commit = history.commits.find((entry) => entry.subject === "feature");
+          assert.isDefined(commit);
+          const summary = yield* review.getDiffPreview({
+            cwd,
+            baseRef: "main",
+            sourceKind: "branch-range",
+            metadataOnly: true,
+          });
+          assert.equal(summary.sources[0]?.diff, "");
+          assert.deepEqual(
+            summary.sources[0]?.files?.map((f) => f.path),
+            ["dirty.txt", "feature.txt"],
+          );
+          const oneFile = yield* review.getDiffPreview({
+            cwd,
+            baseRef: "main",
+            file: { path: "feature.txt", previousPath: null, sourceKind: "branch-range" },
+          });
+          assert.include(oneFile.sources[0]!.diff, "+feature");
+          assert.notInclude(oneFile.sources[0]!.diff, "dirty.txt");
+          const detail = yield* review.getDiffPreview({ cwd, commitSha: commit!.sha });
+          assert.deepEqual(
+            detail.sources.map((source) => source.kind),
+            ["commit"],
+          );
+          assert.include(detail.sources[0]!.diff, "+feature");
+          assert.notInclude(detail.sources[0]!.diff, "dirty.txt");
+        }).pipe(
+          Effect.provide(
+            ReviewService.layer.pipe(
+              Layer.provideMerge(VcsDriverRegistry.layer),
+              Layer.provide(Layer.mock(KnownWorkspaces.KnownWorkspaces)({})),
+              Layer.provideMerge(ServerConfig.layerTest(cwd, { prefix: "t3-review-config-" })),
+              Layer.provideMerge(VcsProcess.layer),
+              Layer.provideMerge(NodeCrypto.layer),
+            ),
+          ),
+        );
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
   it.effect("rejects diff preview cwd outside the configured workspace roots", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

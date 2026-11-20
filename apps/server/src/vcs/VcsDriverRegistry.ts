@@ -135,18 +135,23 @@ export const make = Effect.gen(function* () {
   // Symlinks can put cwd outside root; then inspect cwd alone.
   const foldersBelowRoot = (cwd: string, rootPath: string) => {
     const relative = path.relative(path.resolve(rootPath), path.resolve(cwd));
-    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
       return [cwd];
-    }
-    return Array.from({ length: relative.split(path.sep).length }, (_, levelsUp) =>
-      path.resolve(cwd, ...Array<string>(levelsUp).fill("..")),
+    // Include the detected root: initializing colocated jj there does not change its .git entry.
+    return Array.from(
+      { length: relative === "" ? 1 : relative.split(path.sep).length + 1 },
+      (_, levelsUp) => path.resolve(cwd, ...Array<string>(levelsUp).fill("..")),
     );
   };
 
   const readDiskState = (cwd: string, repository: VcsRepositoryIdentity) =>
     Effect.all({
-      gitEntries: Effect.forEach(foldersBelowRoot(cwd, repository.rootPath), (folder) =>
-        fileSystem.exists(path.join(folder, ".git")),
+      markers: Effect.forEach(
+        foldersBelowRoot(cwd, repository.rootPath).flatMap((folder) => [
+          path.join(folder, ".git"),
+          path.join(folder, ".jj", "repo"),
+        ]),
+        (marker) => fileSystem.exists(marker),
       ),
       repositoryOnDisk: Effect.forEach(
         repository.metadataPath === null
@@ -158,7 +163,7 @@ export const make = Effect.gen(function* () {
 
   const detectionCache = yield* Cache.makeWith<
     string,
-    { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> } | null,
+    { readonly handle: VcsDriverHandle; readonly markers: ReadonlyArray<boolean> } | null,
     VcsError
   >(
     (key) =>
@@ -167,7 +172,7 @@ export const make = Effect.gen(function* () {
         const handle = yield* detectResolvedKind(input);
         if (handle === null) return null;
         const disk = yield* readDiskState(input.cwd, handle.repository);
-        return { handle, gitEntries: disk?.gitEntries ?? [] };
+        return { handle, markers: disk?.markers ?? [] };
       }),
     {
       capacity: DETECTION_CACHE_CAPACITY,
@@ -187,8 +192,8 @@ export const make = Effect.gen(function* () {
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
       if (
         disk?.repositoryOnDisk &&
-        disk.gitEntries.length === cached.gitEntries.length &&
-        disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
+        disk.markers.length === cached.markers.length &&
+        disk.markers.every((exists, index) => exists === cached.markers[index])
       ) {
         return cached.handle;
       }

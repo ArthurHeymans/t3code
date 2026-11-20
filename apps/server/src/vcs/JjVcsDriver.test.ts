@@ -234,6 +234,23 @@ describe("JjVcsDriver", () => {
         yield* fs.writeFileString(path.join(cwd, "a file.txt"), "after\n");
         yield* fs.writeFileString(path.join(repo, "sibling.txt"), "sibling edit\n");
         yield* driver.checkpoints!.captureCheckpoint({ cwd, checkpointRef: to });
+        const filtered = (filePaths: ReadonlyArray<string>, maxOutputBytes?: number) =>
+          driver.checkpoints!.diffCheckpoints({
+            cwd,
+            fromCheckpointRef: from,
+            toCheckpointRef: to,
+            ignoreWhitespace: false,
+            filePaths,
+            ...(maxOutputBytes === undefined ? {} : { maxOutputBytes }),
+          });
+        assert.equal(yield* filtered([]), "");
+        assert.equal(yield* filtered(["sibling.txt", "thread/../sibling.txt", "thread/*.txt"]), "");
+        const patch = yield* filtered(["thread/a file.txt", "sibling.txt"]);
+        assert.include(patch, "+after");
+        assert.notInclude(patch, "sibling");
+        const bounded = yield* filtered(["thread/a file.txt"], 32);
+        assert.isAbove(bounded.length, 0);
+        assert.isAtMost(Buffer.byteLength(bounded), 32);
         const summary = yield* driver.checkpoints!.diffCheckpoints({
           cwd,
           fromCheckpointRef: from,

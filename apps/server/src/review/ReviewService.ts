@@ -100,11 +100,12 @@ export const make = Effect.gen(function* () {
 
     const handle = yield* vcsRegistry.detect({ cwd: input.cwd, requestedKind: "auto" });
     if (!handle) return { commits: [], truncated: false };
+    if (handle.driver.getBranchCommits) return yield* handle.driver.getBranchCommits(input);
     if (handle.kind !== "git") {
       return yield* new VcsUnsupportedOperationError({
         operation: "ReviewService.getBranchCommits",
         kind: handle.kind,
-        detail: "Review commit lists require a Git repository.",
+        detail: "This repository does not support review commit lists.",
       });
     }
     return yield* git.getReviewBranchCommits(input);
@@ -124,6 +125,13 @@ export const make = Effect.gen(function* () {
       };
     }
 
+    if (handle.driver.getDiffPreview) return yield* handle.driver.getDiffPreview(input);
+    if (handle.kind !== "git")
+      return yield* new VcsUnsupportedOperationError({
+        operation: "ReviewService.getDiffPreview",
+        kind: handle.kind,
+        detail: "This repository does not support diff previews.",
+      });
     return yield* git.getReviewDiffPreview(input);
   });
 

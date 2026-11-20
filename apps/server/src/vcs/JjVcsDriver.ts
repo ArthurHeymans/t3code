@@ -39,7 +39,7 @@ import * as ServerConfig from "../config.ts";
 import { nowFreshness } from "./VcsFreshness.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
-import { PATCH_RENDER_PREFIX_ARGS } from "./GitVcsDriverCore.ts";
+import { parseReviewNumstat, PATCH_RENDER_PREFIX_ARGS } from "./GitVcsDriverCore.ts";
 import { jjCommit, jjFile, jjRef, jjString } from "./jjExpressions.ts";
 
 export type JjVcsDriverShape = VcsDriver.VcsDriver["Service"] & {
@@ -716,6 +716,36 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
     return null;
   });
 
+  const reviewRevision = (name: string) =>
+    /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(name) ? jjCommit(name.toLowerCase()) : jjRef(name);
+
+  const getBranchCommits: NonNullable<VcsDriver.VcsDriver["Service"]["getBranchCommits"]> =
+    Effect.fn("JjVcsDriver.getBranchCommits")(function* ({ cwd, baseRef }) {
+      const base = yield* resolveReviewBaseRef(cwd, baseRef);
+      const limit = 100;
+      const result = yield* jjCommand(
+        process,
+        "JjVcsDriver.getBranchCommits",
+        cwd,
+        [
+          "log",
+          "--no-graph",
+          "-r",
+          `(${reviewRevision(base ?? "root()")}..@) ~ (@ & empty() & description(exact:""))`,
+          "--limit",
+          String(limit + 1),
+          "-T",
+          'commit_id ++ "\\0" ++ description.first_line().substr(0,300) ++ "\\0" ++ committer.timestamp().utc().format("%Y-%m-%dT%H:%M:%SZ") ++ "\\0"',
+        ],
+        { timeoutMs: 20_000, maxOutputBytes: 256 * 1024, outputMode: "error" },
+      );
+      const fields = result.stdout.split("\0");
+      const commits = [];
+      for (let i = 0; i + 3 < fields.length && commits.length < limit; i += 3)
+        commits.push({ sha: fields[i]!, subject: fields[i + 1]!, committedAt: fields[i + 2]! });
+      return { commits, truncated: fields.length > 3 * limit + 1 };
+    });
+
   const getDiffPreview: VcsDriver.VcsDriver["Service"]["getDiffPreview"] = Effect.fn(
     "JjVcsDriver.getDiffPreview",
   )(function* (input: ReviewDiffPreviewInput) {
@@ -728,9 +758,12 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
       } satisfies ReviewDiffPreviewResult;
     }
 
-    yield* currentChange(input.cwd);
-    const headRef = "@";
-    const baseRef = yield* resolveReviewBaseRef(input.cwd, input.baseRef);
+    const change = yield* currentChange(input.cwd);
+    const kind = input.file?.sourceKind ?? input.sourceKind;
+    const baseRef =
+      kind === "working-tree" || input.commitSha !== undefined
+        ? null
+        : yield* resolveReviewBaseRef(input.cwd, input.baseRef);
 
     // In Jujutsu the working copy is a commit, so `jj diff -r @` (against its
     // parent) is both the dirty worktree and the current change. Untracked
@@ -740,21 +773,22 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
       "--git",
       ...(input.ignoreWhitespace === true ? ["--ignore-all-space"] : []),
       ...revisions,
+      ...(input.file
+        ? [
+            "--",
+            jjFile(input.file.path),
+            ...(input.file.previousPath ? [jjFile(input.file.previousPath)] : []),
+          ]
+        : []),
     ];
     const readDiff = (operation: string, revisions: ReadonlyArray<string>) =>
-      jjCommand(process, operation, input.cwd, diffArgs(revisions), {
+      jjCommand(process, operation, repository.rootPath, diffArgs(revisions), {
         timeoutMs: 20_000,
-        maxOutputBytes: REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES,
+        maxOutputBytes: input.file
+          ? REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES
+          : REVIEW_DIFF_PATCH_MAX_OUTPUT_BYTES,
         appendTruncationMarker: true,
-      }).pipe(
-        Effect.map((result) => ({ diff: result.stdout, truncated: result.stdoutTruncated })),
-        Effect.orElseSucceed(() => ({ diff: "", truncated: false })),
-      );
-    const dirty = yield* readDiff("JjVcsDriver.getDiffPreview.dirty", ["-r", "@"]);
-    const base =
-      baseRef === null
-        ? { diff: "", truncated: false }
-        : yield* readDiff("JjVcsDriver.getDiffPreview.base", ["--from", baseRef, "--to", "@"]);
+      }).pipe(Effect.map((result) => ({ diff: result.stdout, truncated: result.stdoutTruncated })));
 
     const hashDiff = (diff: string) =>
       digest.digest(Digest.sha256, new TextEncoder().encode(diff)).pipe(
@@ -770,33 +804,141 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
             }),
         ),
       );
-    const [dirtyDiffHash, baseDiffHash] = yield* Effect.all([
-      hashDiff(dirty.diff),
-      hashDiff(base.diff),
-    ]);
-
-    const sources: ReviewDiffPreviewSource[] = [
-      {
-        id: "working-tree",
-        kind: "working-tree",
-        title: "Dirty worktree",
-        baseRef: "@-",
-        headRef: "@",
-        diff: dirty.diff,
-        diffHash: dirtyDiffHash,
-        truncated: dirty.truncated,
-      },
-      {
-        id: "branch-range",
-        kind: "branch-range",
-        title: baseRef ? `Against ${baseRef}` : "Against base branch",
-        baseRef,
-        headRef,
-        diff: base.diff,
-        diffHash: baseDiffHash,
-        truncated: base.truncated,
-      },
-    ];
+    const sources: ReviewDiffPreviewSource[] = [];
+    const add = Effect.fnUntraced(function* (
+      source: Pick<
+        ReviewDiffPreviewSource,
+        "id" | "kind" | "title" | "baseRef" | "headRef" | "commitSubject"
+      >,
+      revisions: string[] | null,
+    ) {
+      if (input.metadataOnly && !input.file && source.baseRef && source.headRef) {
+        const head = source.headRef === "@" ? change?.commitId : source.headRef;
+        const base =
+          source.kind === "commit"
+            ? source.baseRef
+            : yield* resolveCommit(
+                "JjVcsDriver.reviewBase",
+                repository.rootPath,
+                reviewRevision(source.baseRef),
+              );
+        // Read stats from the two snapshot objects, not from a colocated Git checkout. A merged
+        // working copy has a synthetic parent tree; keep jj's eager diff for that case.
+        if (head && base && !/^0+$/.test(base)) {
+          const stats = yield* checkpointGitCommand(
+            "JjVcsDriver.reviewStats",
+            repository.rootPath,
+            [
+              "diff",
+              "--raw",
+              "--numstat",
+              "-z",
+              "--find-renames",
+              "--no-ext-diff",
+              "--no-textconv",
+              ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
+              base,
+              head,
+              "--",
+            ],
+            {
+              timeoutMs: 20_000,
+              maxOutputBytes: REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES,
+              outputMode: "error",
+            },
+          );
+          sources.push({
+            ...source,
+            files: parseReviewNumstat(stats.stdout),
+            diff: "",
+            truncated: false,
+            patchesDeferred: true,
+            diffHash: yield* hashDiff(
+              `${base}\0${head}\0${input.ignoreWhitespace === true}\0${stats.stdout}`,
+            ),
+          });
+          return;
+        }
+      }
+      const patch = revisions
+        ? yield* readDiff(`JjVcsDriver.getDiffPreview.${source.kind}`, revisions)
+        : { diff: "", truncated: false };
+      sources.push({ ...source, ...patch, diffHash: yield* hashDiff(patch.diff) });
+    });
+    if (input.commitSha !== undefined || kind === "commit") {
+      const sha = input.commitSha;
+      if (
+        !sha ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(sha) ||
+        (input.file && kind !== "commit")
+      )
+        return yield* new VcsProcessExitError({
+          operation: "JjVcsDriver.getDiffPreview",
+          command: "jj log",
+          cwd: input.cwd,
+          exitCode: 1,
+          detail: "Invalid selected commit.",
+        });
+      const revision = jjCommit(sha.toLowerCase());
+      const info = yield* jjCommand(
+        process,
+        "JjVcsDriver.reviewCommit",
+        input.cwd,
+        [
+          "log",
+          "--ignore-working-copy",
+          "--no-graph",
+          "-r",
+          revision,
+          "-T",
+          'parents.first().commit_id() ++ "\\0" ++ description.first_line().substr(0,300)',
+        ],
+        { maxOutputBytes: 8192, outputMode: "error" },
+      );
+      const [parent, subject] = info.stdout.split("\0");
+      if (!parent)
+        return yield* new VcsProcessExitError({
+          operation: "JjVcsDriver.getDiffPreview",
+          command: "jj log",
+          cwd: input.cwd,
+          exitCode: 1,
+          detail: "Selected commit is unavailable.",
+        });
+      yield* add(
+        {
+          id: sha,
+          kind: "commit",
+          title: subject || sha.slice(0, 12),
+          commitSubject: subject ?? "",
+          baseRef: parent,
+          headRef: sha,
+        },
+        ["--from", jjCommit(parent), "--to", revision],
+      );
+    } else {
+      if (!kind || kind === "working-tree")
+        yield* add(
+          {
+            id: "working-tree",
+            kind: "working-tree",
+            title: "Dirty worktree",
+            baseRef: "@-",
+            headRef: "@",
+          },
+          ["-r", "@"],
+        );
+      if (!kind || kind === "branch-range")
+        yield* add(
+          {
+            id: "branch-range",
+            kind: "branch-range",
+            title: baseRef ? `Against ${baseRef}` : "Against base branch",
+            baseRef,
+            headRef: "@",
+          },
+          baseRef ? ["--from", reviewRevision(baseRef), "--to", "@"] : null,
+        );
+    }
 
     return {
       cwd: input.cwd,
@@ -832,7 +974,7 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
       process,
       "JjVcsDriver.getReviewDiffFileContents.revision",
       repositoryRoot,
-      ["file", "show", "-r", revision, "--", jjFile(relativePath)],
+      ["file", "show", "-r", reviewRevision(revision), "--", jjFile(relativePath)],
       { timeoutMs: 20_000, maxOutputBytes: REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES },
     );
     if (result.exitCode !== 0) {
@@ -1083,6 +1225,7 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
     }),
 
     diffCheckpoints: Effect.fn("JjVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
+      if (input.filePaths?.length === 0) return "";
       let fromRevision = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
       if (fromRevision === null && input.fallbackFromToHead === true) {
         fromRevision = yield* resolveCommit(
@@ -1103,6 +1246,15 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
       }
 
       const relative = yield* checkpointRelativePath(input.cwd);
+      // A file filter narrows the thread directory; it must never widen it to sibling projects.
+      const paths = input.filePaths?.filter(
+        (file) =>
+          !path.isAbsolute(file) &&
+          (path.sep !== "\\" || !file.includes("\\")) &&
+          file.split("/").every((part) => part !== "" && part !== "." && part !== "..") &&
+          (relative === "." || file.startsWith(`${relative}/`)),
+      );
+      if (paths?.length === 0) return "";
       // Private checkpoint refs root Git-backend objects; diff them without
       // importing refs into jj or depending on jj's visible revision graph.
       const result = yield* checkpointGitCommand(
@@ -1119,10 +1271,10 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
           fromRevision,
           toRevision,
           "--",
-          `:(literal)${relative || "."}`,
+          ...(paths ? paths.map((file) => `:(top,literal)${file}`) : [`:(literal)${relative}`]),
         ],
         {
-          maxOutputBytes: CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
+          maxOutputBytes: input.maxOutputBytes ?? CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
           outputMode: input.format === "numstat" ? "error" : "truncate",
         },
       );
@@ -1907,6 +2059,7 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
     filterIgnoredPaths,
     currentChange,
     listBookmarks,
+    getBranchCommits,
     getDiffPreview,
     getDiffFileContents,
     createWorktree,
