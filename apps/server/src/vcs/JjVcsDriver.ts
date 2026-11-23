@@ -1320,48 +1320,19 @@ export const makeVcsDriverShape = Effect.fn("makeJjVcsDriverShape")(function* ()
   };
 
   const stableBase = Effect.fn("JjVcsDriver.stableBase")(function* (cwd: string, revision: string) {
-    const mutable = (yield* jjCommand(process, "JjVcsDriver.stableBase", cwd, [
+    const rev = jjRef(revision);
+    // Avoid creating a workspace directly on top of a mutable working copy (@)
+    // by stepping back to its parents, without rejecting revisions that merely
+    // have other workspaces' working copies elsewhere in their ancestry.
+    const resolved = (yield* jjCommand(process, "JjVcsDriver.stableBase", cwd, [
       "log",
       "-r",
-      `::(${jjRef(revision)}) & working_copies()`,
+      `heads(((${rev}) ~ (working_copies() & mutable())) | parents((${rev}) & working_copies() & mutable()))`,
       "--no-graph",
       "-T",
       'commit_id ++ "\\n"',
     ])).stdout.trim();
-    // Never make a workspace descend from another workspace's mutable @.
-    if (mutable.includes("\n"))
-      return yield* new VcsRepositoryDetectionError({
-        operation: "JjVcsDriver.stableBase",
-        cwd,
-        detail: "Workspace base depends on several mutable working copies.",
-      });
-    const direct = (yield* jjCommand(process, "JjVcsDriver.stableBase", cwd, [
-      "log",
-      "--ignore-working-copy",
-      "-r",
-      jjRef(revision),
-      "--no-graph",
-      "-T",
-      'commit_id ++ "\\n"',
-    ])).stdout.trim();
-    if (mutable && direct !== mutable)
-      return yield* new VcsRepositoryDetectionError({
-        operation: "JjVcsDriver.stableBase",
-        cwd,
-        detail: "Workspace base descends from a mutable working copy; choose a stable revision.",
-      });
-    const parents = mutable
-      ? (yield* jjCommand(process, "JjVcsDriver.stableBase", cwd, [
-          "log",
-          "--ignore-working-copy",
-          "-r",
-          `parents(${jjCommit(mutable)})`,
-          "--no-graph",
-          "-T",
-          'commit_id ++ "\\n"',
-        ])).stdout.trim()
-      : direct;
-    const revisions = parents.split("\n").filter((value) => /^[a-f0-9]{40,64}$/.test(value));
+    const revisions = resolved.split("\n").filter((value) => /^[a-f0-9]{40,64}$/.test(value));
     if (revisions.length === 0)
       return yield* new VcsRepositoryDetectionError({
         operation: "JjVcsDriver.stableBase",

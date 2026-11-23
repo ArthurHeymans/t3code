@@ -498,6 +498,69 @@ describe("JjVcsDriver", () => {
     ).pipe(Effect.provide(JjContractLayer)),
   );
 
+  it.effect("creates workspaces when ancestor or immutable commits hold other working copies", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-jj-ancestor-wc-" });
+        const repo = path.join(root, "repo");
+        const ws1 = path.join(root, "ws1");
+        const ws2 = path.join(root, "ws2");
+        const fromBookmark = path.join(root, "from-bookmark");
+        const fromAt = path.join(root, "from-at");
+        const fromImmutable = path.join(root, "from-immutable");
+        const driver = yield* JjVcsDriver.makeVcsDriverShape();
+        yield* runJj(root, ["git", "init", "--no-colocate", repo]);
+        yield* fs.writeFileString(path.join(repo, "a.txt"), "a\n");
+        yield* runJj(repo, ["commit", "-m", "commit A"]);
+        const commitA = (yield* driver.execute({
+          cwd: repo,
+          operation: "test",
+          args: ["log", "-r", "@-", "--no-graph", "-T", "commit_id"],
+        })).stdout.trim();
+        yield* fs.writeFileString(path.join(repo, "b.txt"), "b\n");
+        yield* runJj(repo, ["commit", "-m", "commit B"]);
+        const commitB = (yield* driver.execute({
+          cwd: repo,
+          operation: "test",
+          args: ["log", "-r", "@-", "--no-graph", "-T", "commit_id"],
+        })).stdout.trim();
+        yield* fs.writeFileString(path.join(repo, "c.txt"), "c\n");
+        yield* runJj(repo, ["commit", "-m", "commit C"]);
+        yield* runJj(repo, ["bookmark", "create", "-r", "@-", "main"]);
+        yield* fs.writeFileString(path.join(repo, "dirty.txt"), "dirty\n");
+
+        // Attach two other workspaces directly to mutable ancestors of main / @.
+        yield* runJj(repo, ["workspace", "add", ws1, "--name", "ws1", "-r", commitA]);
+        yield* runJj(ws1, ["edit", commitA]);
+        yield* runJj(repo, ["workspace", "add", ws2, "--name", "ws2", "-r", commitB]);
+        yield* runJj(ws2, ["edit", commitB]);
+
+        yield* driver.createWorktree({ cwd: repo, refName: "main", path: fromBookmark });
+        assert.equal(yield* fs.readFileString(path.join(fromBookmark, "c.txt")), "c\n");
+        assert.isFalse(yield* fs.exists(path.join(fromBookmark, "dirty.txt")));
+
+        yield* driver.createWorktree({ cwd: repo, refName: "@", path: fromAt });
+        assert.equal(yield* fs.readFileString(path.join(fromAt, "c.txt")), "c\n");
+        assert.isFalse(yield* fs.exists(path.join(fromAt, "dirty.txt")));
+
+        // Make main immutable and leave ws2 pointing directly at immutable main.
+        yield* runJj(repo, [
+          "config",
+          "set",
+          "--repo",
+          'revset-aliases."immutable_heads()"',
+          "main",
+        ]);
+        yield* runJj(ws2, ["edit", "--ignore-immutable", "main"]);
+
+        yield* driver.createWorktree({ cwd: repo, refName: "main", path: fromImmutable });
+        assert.equal(yield* fs.readFileString(path.join(fromImmutable, "c.txt")), "c\n");
+      }),
+    ).pipe(Effect.provide(JjContractLayer)),
+  );
+
   it.effect("resumes a clean bookmarked workspace after automatic removal", () =>
     Effect.scoped(
       Effect.gen(function* () {
