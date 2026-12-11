@@ -214,7 +214,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       dispatch,
     }),
     Layer.mock(PullRequestService.PullRequestService)({
-      addressedProject: () => Effect.succeed(project ?? undefined),
+      addressedProject: (id) =>
+        Effect.succeed((options.projects ?? (project ? [project] : [])).find((p) => p.id === id)),
       ...options.pullRequests,
     }),
     Layer.mock(GitManager.GitManager)({
@@ -1297,6 +1298,70 @@ describe("source control tools", () => {
         { type: "thread.pull-request.link", number: 43, source: "created" },
       ]);
     }),
+  );
+
+  it.effect("opens an explicit head in another project and links it to the calling thread", () =>
+    Effect.gen(function* () {
+      const other = {
+        ...makeProject(),
+        id: ProjectId.make("other"),
+        workspaceRoot: "/workspace/other",
+      };
+      const harness = yield* makeHarness({
+        thread: { ...makeThread([]), worktreePath: "/workspace/worktree" },
+        projects: [makeProject(), other],
+        git: {
+          createPullRequest: (input) =>
+            Effect.sync(() => {
+              expect(input).toMatchObject({
+                cwd: other.workspaceRoot,
+                projectId: other.id,
+                headBranch: "fix",
+              });
+              return {
+                status: "created" as const,
+                url: "https://github.com/acme/other/pull/42",
+                number: 42,
+                baseBranch: "main",
+                headBranch: "fix",
+                title: input.title,
+              };
+            }),
+        },
+      });
+      yield* harness.call("pull_request_create", {
+        projectId: other.id,
+        head: "fix",
+        title: "Fix",
+        body: "Fix.",
+      });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.link", repository: "acme/other", number: 42 },
+      ]);
+    }),
+  );
+
+  it.effect(
+    "rejects cross-project creation without a head, project or full access before pushing",
+    () =>
+      Effect.gen(function* () {
+        const other = { ...makeProject(), id: ProjectId.make("other") };
+        for (const [runtimeMode, projectId, head] of [
+          ["full-access", other.id, undefined],
+          ["full-access", ProjectId.make("missing"), "fix"],
+          ["auto-accept-edits", other.id, "fix"],
+        ] as const) {
+          const harness = yield* makeHarness({
+            thread: { ...makeThread([]), runtimeMode },
+            projects: [makeProject(), other],
+            git: { createPullRequest: () => Effect.die("unexpected push") },
+          });
+          yield* harness
+            .call("pull_request_create", { projectId, head, title: "Fix", body: "Fix." })
+            .pipe(Effect.flip);
+          expect(yield* Ref.get(harness.commands)).toEqual([]);
+        }
+      }),
   );
 
   it.effect("links the PR it opened and says when its labels were not added", () =>
