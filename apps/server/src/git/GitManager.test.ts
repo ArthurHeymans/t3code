@@ -7123,6 +7123,47 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("opens a published JJ bookmark without checking it out or publishing the caller", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3-jj-pr-");
+      const process = yield* VcsProcess.VcsProcess;
+      const jj = (...args: string[]) =>
+        process.run({ cwd, command: "jj", args, operation: "test.nativeJj" });
+      yield* jj("git", "init", "--colocate", ".");
+      yield* jj("config", "set", "--repo", "user.name", "Test");
+      yield* jj("config", "set", "--repo", "user.email", "test@example.com");
+      NodeFS.writeFileSync(NodePath.join(cwd, "base"), "base\n");
+      yield* jj("commit", "-m", "base");
+      yield* jj("bookmark", "create", "main", "-r", "@-");
+      NodeFS.writeFileSync(NodePath.join(cwd, "feature"), "feature\n");
+      yield* jj("commit", "-m", "feature");
+      yield* jj("bookmark", "create", "feature/native", "-r", "@-");
+      const remote = yield* createBareRemote();
+      yield* jj("git", "remote", "add", "origin", remote);
+      yield* jj("git", "push", "-b", "main", "-b", "feature/native");
+      yield* jj("new", "main");
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: { prListSequence: [[], []] },
+      });
+      const open = (headBranch: string) =>
+        manager.createPullRequest({
+          cwd,
+          headBranch,
+          projectId: ProjectId.make("project-1"),
+          baseBranch: "main",
+          title: "Feature",
+          body: "Body",
+        });
+      yield* open("feature/native");
+      expect(created(providerCalls)).toMatchObject([{ headSelector: "feature/native" }]);
+      expect(NodeFS.existsSync(NodePath.join(cwd, "feature"))).toBe(false);
+      expect((yield* open("feature/missing").pipe(Effect.flip)).message).toContain("bookmark");
+      yield* jj("bookmark", "set", "feature/native", "-r", "main", "--allow-backwards");
+      expect((yield* open("feature/native").pipe(Effect.flip)).message).toContain("bookmark");
+      expect(created(providerCalls)).toHaveLength(1);
+    }),
+  );
+
   it.effect("routes commits, publication, PR lookup and workspaces through native JJ", () =>
     Effect.gen(function* () {
       const root = yield* makeTempDir("t3-jj-manager-");

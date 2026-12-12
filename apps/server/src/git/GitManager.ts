@@ -3085,6 +3085,27 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  // A JJ bookmark can name a stack layer unrelated to the calling workspace.
+  // Never publish the working copy or move a bookmark to satisfy an explicit head.
+  const prHeadStatus = Effect.fnUntraced(function* (cwd: string, head?: string) {
+    const workflow = yield* CurrentWorkflow;
+    if (workflow.kind !== "jj" || head === undefined) return yield* readWorkflowStatus(cwd);
+    const { matchesTrackedRemote, publication } = yield* workflow.refContext(cwd, head);
+    if (!matchesTrackedRemote || !publication.remoteName || !publication.remoteRef) {
+      return yield* new GitManagerError({
+        operation: "createPullRequest",
+        cwd,
+        detail: `JJ bookmark ${head} must exist and match its tracked remote. Push the bookmark with jj first. Nothing was pushed.`,
+      });
+    }
+    return {
+      branch: head,
+      upstreamRef: `${publication.remoteName}/${publication.remoteRef}`,
+      hasUpstream: true,
+      aheadCount: 0,
+    };
+  });
+
   const openPrFromBranch = Effect.fn("openPrFromBranch")(function* <E>(
     cwd: string,
     fallbackBranch: string | null,
@@ -3102,7 +3123,7 @@ export const make = Effect.gen(function* () {
   ) {
     const provider = yield* sourceControlProvider(cwd);
     const terms = sourceControlDefinitions.get(provider.kind).changeRequest;
-    const details = yield* readWorkflowStatus(cwd);
+    const details = yield* prHeadStatus(cwd, expectedBranch);
     yield* requireHeadBranch({ cwd, headBranch: expectedBranch }, details.branch);
     const branch = details.branch ?? fallbackBranch;
     if (!branch) {
@@ -3448,9 +3469,12 @@ export const make = Effect.gen(function* () {
   const pushAndOpenPullRequest = Effect.fn("GitManager.pushAndOpenPullRequest")(function* (
     input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
   ) {
-    const status = yield* readWorkflowStatus(input.cwd);
+    const status = yield* prHeadStatus(input.cwd, input.headBranch);
     yield* requireHeadBranch(input, status.branch);
-    const needsPush = yield* createPrNeedsPush(input.cwd, status);
+    const needsPush =
+      input.headBranch !== undefined && (yield* CurrentWorkflow).kind === "jj"
+        ? false
+        : yield* createPrNeedsPush(input.cwd, status);
     if (needsPush && status.branch) {
       yield* ensurePrHeadIsNotBase(
         input.cwd,
@@ -3570,7 +3594,8 @@ export const make = Effect.gen(function* () {
   )(
     function* (request) {
       const input =
-        request.headBranch === undefined
+        request.headBranch === undefined ||
+        (request.private !== true && (yield* CurrentWorkflow).kind === "jj")
           ? request
           : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
       const opening =

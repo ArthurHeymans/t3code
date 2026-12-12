@@ -51,6 +51,8 @@ export interface PublicationRef {
 }
 
 export interface RefContext {
+  /** True only when the local ref and its tracked remote resolve to the same commit. */
+  readonly matchesTrackedRemote?: boolean;
   readonly exists: boolean;
   readonly publication: PublicationRef;
 }

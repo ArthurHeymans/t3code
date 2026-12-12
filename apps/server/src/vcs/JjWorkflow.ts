@@ -88,8 +88,18 @@ export function make(
     const upstream = bookmarks.find(
       (bookmark) => bookmark.name === name && bookmark.remoteName === remoteName,
     );
+    const local = bookmarks.find(
+      (bookmark) => bookmark.name === name && bookmark.remoteName === null,
+    );
     return {
-      exists: bookmarks.some((bookmark) => bookmark.name === name && bookmark.remoteName === null),
+      exists: local !== undefined,
+      matchesTrackedRemote: Boolean(
+        local?.target &&
+        !local.conflict &&
+        upstream?.tracked &&
+        !upstream.conflict &&
+        local.target === upstream.target,
+      ),
       publication: { name, remoteName, remoteRef: upstream?.target ? name : null },
     };
   });
