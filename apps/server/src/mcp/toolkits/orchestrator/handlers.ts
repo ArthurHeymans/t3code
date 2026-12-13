@@ -13,6 +13,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as ThreadPersistentService from "../../../orchestration-v2/ThreadPersistentService.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const groupsHidden = Effect.map(
@@ -106,6 +107,19 @@ const handlers = {
                 });
           }),
         );
+    }),
+  ),
+  t3_sleep: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_sleep");
+      const persistent = yield* ThreadPersistentService.ThreadPersistentService;
+      return yield* persistent.sleep({
+        threadId: caller.thread.threadId,
+        durationSeconds: input.durationSeconds,
+        reason: input.reason,
+        quiet: input.quiet,
+      });
     }),
   ),
   schedule_task: McpToolAccess.either(

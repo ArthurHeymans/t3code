@@ -12,7 +12,7 @@ type SlashSearchItem = Extract<
   { type: "slash-command" | "provider-slash-command" | "skill" }
 >;
 
-/** Only skills and the model picker work inside a message. */
+/** Provider commands, `/side`, `/btw`, `/clear`, and `/persistent` work only at the message start; only skills and the model picker work inside a message. */
 export function slashCommandItemsForPromptPosition(
   items: ReadonlyArray<SlashSearchItem>,
   isAtPromptStart: boolean,

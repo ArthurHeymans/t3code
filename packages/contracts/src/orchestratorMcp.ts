@@ -992,6 +992,35 @@ export type OrchestratorMcpScheduledTask = typeof OrchestratorMcpScheduledTask.T
 export const OrchestratorMcpScheduleTaskResult = OrchestratorMcpScheduledTask;
 export type OrchestratorMcpScheduleTaskResult = typeof OrchestratorMcpScheduleTaskResult.Type;
 
+export const OrchestratorMcpSleepInput = Schema.Struct({
+  durationSeconds: Schema.Number.check(
+    Schema.isInt(),
+    Schema.isGreaterThanOrEqualTo(10),
+    Schema.isLessThanOrEqualTo(86_400),
+  ).annotate({
+    description: "Seconds to sleep before waking this thread (10 to 86400).",
+  }),
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(500)).annotate({
+    description: "Short reason for sleeping, shown on wake.",
+  }),
+  quiet: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Default false. Set true on check-in turns when nothing changed and no user alert is needed.",
+    }),
+  ),
+});
+export type OrchestratorMcpSleepInput = typeof OrchestratorMcpSleepInput.Type;
+
+export const OrchestratorMcpSleepResult = Schema.Struct({
+  status: Schema.Literal("scheduled"),
+  wakeAt: IsoDateTime,
+  durationSeconds: Schema.Number,
+  reason: Schema.String,
+  persistentBudgetRemainingSeconds: Schema.NullOr(Schema.Number),
+});
+export type OrchestratorMcpSleepResult = typeof OrchestratorMcpSleepResult.Type;
+
 export const OrchestratorMcpListScheduledTasksInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: Schema.optional(

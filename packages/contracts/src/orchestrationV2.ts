@@ -820,6 +820,33 @@ export function parseGoalCommand(message: {
   }
 }
 
+export type OrchestrationV2PersistentCommand =
+  | { readonly type: "toggle" }
+  | { readonly type: "enable"; readonly prompt: string | null }
+  | { readonly type: "disable" };
+
+/** Reads a `/persistent` control message. Messages with attachments are ordinary prompts. */
+export function parsePersistentCommand(message: {
+  readonly text: string;
+  readonly attachments?: ReadonlyArray<unknown> | undefined;
+}): OrchestrationV2PersistentCommand | null {
+  if ((message.attachments?.length ?? 0) > 0) return null;
+  const match = /^\/persistent(?:\s+([\s\S]*))?$/u.exec(message.text.trim());
+  if (match === null) return null;
+  const argument = (match[1] ?? "").trim();
+  switch (argument.toLowerCase()) {
+    case "":
+      return { type: "toggle" };
+    case "on":
+      return { type: "enable", prompt: null };
+    case "off":
+    case "stop":
+      return { type: "disable" };
+    default:
+      return { type: "enable", prompt: argument };
+  }
+}
+
 /** Why T3 Code sent this `/compact` on its own, or undefined for one someone asked for. */
 export function idleCompactionOf(
   message: CompactionMessageFields,

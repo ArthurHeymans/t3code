@@ -165,6 +165,15 @@ export function buildComposerSlashCommandItems(
 
   // Only the model picker works inside a message.
   if (!input.atMessageStart) return items;
+  if ("persistent".includes(query)) {
+    items.push({
+      id: "cmd:persistent",
+      type: "slash-command",
+      command: "persistent",
+      label: "/persistent",
+      description: resolve(msg("Keep working autonomously with interruptible sleep wakeups")),
+    });
+  }
   if (input.offersSideChat) {
     for (const [command, description] of [
       ["side", resolve(msg("Ask a side question in a new side chat"))],

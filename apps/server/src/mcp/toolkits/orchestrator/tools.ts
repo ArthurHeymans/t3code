@@ -23,6 +23,8 @@ import {
   OrchestratorMcpListScheduledTasksResult,
   OrchestratorMcpSaveScheduledTaskInput,
   OrchestratorMcpScheduleTaskResult,
+  OrchestratorMcpSleepInput,
+  OrchestratorMcpSleepResult,
   OrchestratorMcpTaskCancelInput,
   OrchestratorMcpTaskCancelResult,
   OrchestratorMcpTaskStatusInput,
@@ -76,6 +78,7 @@ const threadMetadataDependencies = [
   ThreadManagementService.ThreadManagementService,
   ThreadMetadataMcpService.ThreadMetadataMcpService,
 ];
+const sleepDependencies = [McpInvocationContext.McpInvocationContext];
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
@@ -174,6 +177,20 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   // Claude Code defers MCP tools behind ToolSearch; agents that call this without loading guess `taskId`.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBackgroundWait);
+
+const SleepTool = Tool.make("t3_sleep", {
+  description:
+    "Schedule an interruptible sleep timer for this thread and end your turn to rest without burning tokens. Wakes this thread after `durationSeconds` (10-86400) with the current timestamp and `reason`. Any new user message or stop cancels it automatically. Use in persistent mode or while waiting on builds, tests, or remote jobs; pass `quiet=true` when nothing changed.",
+  parameters: OrchestratorMcpSleepInput,
+  success: OrchestratorMcpSleepResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: sleepDependencies,
+})
+  .annotate(Tool.Title, "Sleep and wake this thread later")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
 const ScheduleTaskTool = Tool.make("schedule_task", {
   description:
@@ -403,6 +420,7 @@ export const OrchestratorToolkit = Toolkit.make(
   TaskCancelTool,
   WorkflowStopTool,
   BackgroundWaitTool,
+  SleepTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,

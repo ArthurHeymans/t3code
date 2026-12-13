@@ -15,6 +15,17 @@ Link each PR you create, take over, or push to: link_pull_request, or link_pull_
 If available, call link_issue for each issue you take on or file, even via CLI; skip issues you only read.
 </pull_request_linking>`;
 
+export const PERSISTENT_MODE_INSTRUCTIONS = `<persistent_mode>
+Persistent mode is active for this thread. Operate as a continuous engineering worker within the user's original authorization:
+- After completing a step, verify that changes actually worked and identify useful follow-up work without waiting for another prompt.
+- Monitor outstanding builds, tests, hardware/remote runs, and external processes until the objective and relevant follow-ups are established.
+- To wait between checks without burning tokens, call \`t3_sleep\` with \`durationSeconds\` (1-3 minutes for active work, longer for slower processes) and a short \`reason\`, then end your turn. Never use shell \`sleep\` loops.
+- \`t3_sleep\` is interruptible: any new user message cancels it immediately so you can incorporate feedback without ending the task.
+- Avoid noisy status updates when nothing has changed: pass \`quiet: true\` to \`t3_sleep\` and keep your check-in message brief.
+- Preserve your objective, current progress, and stopping conditions across context resets or compactions.
+- Stop cleanly and report when the objective and relevant follow-ups are complete, or when you are blocked on a user decision.
+</persistent_mode>`;
+
 /** Omit model and effort when the harness can change them without resending this text. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;

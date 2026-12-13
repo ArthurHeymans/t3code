@@ -26,6 +26,7 @@ import {
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   parseGoalCommand,
+  parsePersistentCommand,
   RunId,
   RunAttemptId,
   NodeId,
@@ -108,6 +109,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as ThreadPersistentService from "./ThreadPersistentService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
@@ -500,6 +502,7 @@ export const layer: Layer.Layer<
     );
     const findRemovedWorktree = yield* makeFindRemovedWorktree();
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const threadPersistent = yield* ThreadPersistentService.ThreadPersistentService;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
 
@@ -1836,6 +1839,7 @@ export const layer: Layer.Layer<
                 ? { ...item, text: promptMessage.text }
                 : item,
             );
+      const persistentCommand = parsePersistentCommand(providerMessage);
       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
@@ -1843,11 +1847,35 @@ export const layer: Layer.Layer<
         manualResume,
         session,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+      let effectivePromptText = promptText;
+      if (persistentCommand !== null) {
+        if (persistentCommand.type === "enable") {
+          yield* threadPersistent.enablePersistent(projection.thread.id);
+          effectivePromptText =
+            persistentCommand.prompt ??
+            "Persistent mode enabled for this thread. Confirm briefly and continue any active objective or wait for instructions.";
+        } else if (persistentCommand.type === "disable") {
+          yield* threadPersistent.disablePersistent(projection.thread.id);
+          effectivePromptText =
+            "Persistent mode disabled for this thread. Confirm briefly and do not schedule further t3_sleep wakeups.";
+        } else {
+          const enabled = yield* threadPersistent.togglePersistent(projection.thread.id);
+          effectivePromptText = enabled
+            ? "Persistent mode enabled for this thread. Confirm briefly and continue any active objective or wait for instructions."
+            : "Persistent mode disabled for this thread. Confirm briefly and do not schedule further t3_sleep wakeups.";
+        }
+      }
+      const persistentContext =
+        goalCommand || isProviderCommand(providerMessage)
+          ? ""
+          : yield* threadPersistent.consumeTurnContext(projection.thread.id, run.providerThreadId);
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
+      const baseUserText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? promptText
-          : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
+          ? effectivePromptText
+          : `${effectivePromptText}\n\n${outputInstructions(run.outputSchema)}`;
+      const userText =
+        persistentContext === "" ? baseUserText : `${baseUserText}\n\n${persistentContext}`;
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);

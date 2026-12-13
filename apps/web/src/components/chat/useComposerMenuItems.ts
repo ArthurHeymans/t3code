@@ -287,6 +287,13 @@ export function useComposerMenuItems({
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
         },
+        {
+          id: "slash:persistent",
+          type: "slash-command",
+          command: "persistent",
+          label: "/persistent",
+          description: gt`Keep working autonomously with interruptible sleep wakeups`,
+        },
         ...(sideChatAvailable
           ? ([
               {
