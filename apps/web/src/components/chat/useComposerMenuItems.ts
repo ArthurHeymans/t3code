@@ -308,6 +308,13 @@ export function useComposerMenuItems({
               },
             ] as const)
           : []),
+        {
+          id: "slash:persistent",
+          type: "slash-command",
+          command: "persistent",
+          label: "/persistent",
+          description: gt`Keep working autonomously with interruptible sleep wakeups`,
+        },
         ...(sideChatAvailable
           ? ([
               {

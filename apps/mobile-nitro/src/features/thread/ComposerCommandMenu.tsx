@@ -142,7 +142,15 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "fork" | "usage-limits" | "secret" | "wrapped";
+      readonly command:
+        | "side"
+        | "btw"
+        | "clear"
+        | "fork"
+        | "usage-limits"
+        | "secret"
+        | "wrapped"
+        | "persistent";
       readonly label: string;
       readonly description: string;
     }
@@ -321,7 +329,15 @@ function slashItems(input: {
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
   const local = (
-    command: "side" | "btw" | "clear" | "fork" | "usage-limits" | "secret" | "wrapped",
+    command:
+      | "side"
+      | "btw"
+      | "clear"
+      | "fork"
+      | "usage-limits"
+      | "secret"
+      | "wrapped"
+      | "persistent",
     description: string,
   ) => {
     if (command.includes(query)) {
@@ -338,6 +354,9 @@ function slashItems(input: {
   local("wrapped", resolve(msg("Open your T3 Code Wrapped 2026")));
   if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
   // Providers expand commands only at the start of a message, and T3's own run only there too.
+  if (input.atPromptStart) {
+    local("persistent", resolve(msg("Keep working autonomously with interruptible sleep wakeups")));
+  }
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
@@ -498,7 +517,9 @@ function modelItems(
 function replacementFor(item: CommandItem): string {
   switch (item.type) {
     case "command":
-      return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
+      return item.command === "side" || item.command === "btw" || item.command === "persistent"
+        ? `/${item.command} `
+        : "";
     case "thread":
     case "environment":
     case "pull-request":

@@ -60,6 +60,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ThreadPersistentService from "./ThreadPersistentService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -180,23 +181,6 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
       layerProviderEventIngestorProvided,
       TurnItemPositionStore.layer,
       ThreadCommandExecutor.layer,
-    ),
-  ),
-);
-
-const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      DelegateLaunches.layer,
-      BackgroundCompactionService.layer,
-      layerContextHandoffServiceProvided,
-      layerEventSink,
-      IdAllocator.layer,
-      ProjectStore.layer,
-      layerProviderSessionManagerProvided,
-      layerProviderAuthServiceProvided,
-      layerRunExecutionServiceProvided,
-      TurnItemPositionStore.layer,
     ),
   ),
 );
@@ -352,6 +336,26 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
     Layer.mergeAll(layerThreadManagementProvided, IdAllocator.layer, EffectOutbox.layer),
   ),
 );
+const layerThreadPersistentProvided = ThreadPersistentService.layer.pipe(
+  Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
+);
+const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      DelegateLaunches.layer,
+      BackgroundCompactionService.layer,
+      layerContextHandoffServiceProvided,
+      layerEventSink,
+      IdAllocator.layer,
+      ProjectStore.layer,
+      layerProviderSessionManagerProvided,
+      layerProviderAuthServiceProvided,
+      layerRunExecutionServiceProvided,
+      layerThreadPersistentProvided,
+      TurnItemPositionStore.layer,
+    ),
+  ),
+);
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
 );
@@ -426,6 +430,7 @@ export const layerCore = Layer.mergeAll(
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
   layerProviderContinuationWorkerProvided,
+  layerThreadPersistentProvided,
   layerThreadTitleRegenerationProvided,
 );
 
