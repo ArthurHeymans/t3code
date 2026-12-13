@@ -839,6 +839,7 @@ function makeManager(input?: {
     layerServerSettings,
   ).pipe(
     Layer.provideMerge(layerSourceControlRegistry),
+    Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
     Layer.provideMerge(layerVcsDriver),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
@@ -863,7 +864,7 @@ const asThreadId = (threadId: string) => threadId as ThreadId;
 
 const layerGitManagerTest = layerGitFixtureTemplates.pipe(
   Layer.provideMerge(GitVcsDriver.layer),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-manager-test-" })),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-manager-test-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
@@ -926,6 +927,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const status = yield* manager.status({ cwd });
 
       expect(status).toEqual({
+        kind: "unknown",
         isRepo: false,
         hasPrimaryRemote: false,
         isDefaultRef: false,
@@ -4923,6 +4925,101 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("opens a published JJ bookmark without checking it out or publishing the caller", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3-jj-pr-");
+      const process = yield* VcsProcess.VcsProcess;
+      const jj = (...args: string[]) =>
+        process.run({ cwd, command: "jj", args, operation: "test.nativeJj" });
+      yield* jj("git", "init", "--colocate", ".");
+      yield* jj("config", "set", "--repo", "user.name", "Test");
+      yield* jj("config", "set", "--repo", "user.email", "test@example.com");
+      NodeFS.writeFileSync(NodePath.join(cwd, "base"), "base\n");
+      yield* jj("commit", "-m", "base");
+      yield* jj("bookmark", "create", "main", "-r", "@-");
+      NodeFS.writeFileSync(NodePath.join(cwd, "feature"), "feature\n");
+      yield* jj("commit", "-m", "feature");
+      yield* jj("bookmark", "create", "feature/native", "-r", "@-");
+      const remote = yield* createBareRemote();
+      yield* jj("git", "remote", "add", "origin", remote);
+      yield* jj("git", "push", "-b", "main", "-b", "feature/native");
+      yield* jj("new", "main");
+      const { manager, providerCalls } = yield* makeManager({
+        providerScenario: { prListSequence: [[], []] },
+      });
+      const open = (headBranch: string) =>
+        manager.createPullRequest({
+          cwd,
+          headBranch,
+          projectId: ProjectId.make("project-1"),
+          baseBranch: "main",
+          title: "Feature",
+          body: "Body",
+        });
+      yield* open("feature/native");
+      expect(created(providerCalls)).toMatchObject([{ headSelector: "feature/native" }]);
+      expect(NodeFS.existsSync(NodePath.join(cwd, "feature"))).toBe(false);
+      expect((yield* open("feature/missing").pipe(Effect.flip)).message).toContain("bookmark");
+      yield* jj("bookmark", "set", "feature/native", "-r", "main", "--allow-backwards");
+      expect((yield* open("feature/native").pipe(Effect.flip)).message).toContain("bookmark");
+      expect(created(providerCalls)).toHaveLength(1);
+    }),
+  );
+
+  it.effect("routes commits, publication, PR lookup and workspaces through native JJ", () =>
+    Effect.gen(function* () {
+      const root = yield* makeTempDir("t3-jj-manager-");
+      const repoDir = NodePath.join(root, "repo");
+      const process = yield* VcsProcess.VcsProcess;
+      const jj = (cwd: string, args: readonly string[]) =>
+        process.run({ cwd, command: "jj", args, operation: "test.nativeJj" });
+      yield* jj(root, ["git", "init", "--no-colocate", repoDir]);
+      yield* jj(repoDir, ["config", "set", "--repo", "user.name", "Test"]);
+      yield* jj(repoDir, ["config", "set", "--repo", "user.email", "test@example.com"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "base.txt"), "base\n");
+      yield* jj(repoDir, ["commit", "-m", "base"]);
+      yield* jj(repoDir, ["bookmark", "create", "main", "-r", "@-"]);
+      const remote = yield* createBareRemote();
+      yield* jj(repoDir, ["git", "remote", "add", "origin", remote]);
+      yield* jj(repoDir, ["git", "push", "--bookmark", "main"]);
+      yield* jj(repoDir, ["bookmark", "create", "feature/native"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "feature.txt"), "native change\n");
+      const pullRequest = {
+        number: 92,
+        title: "Native JJ",
+        url: "https://github.com/pingdotgg/codething-mvp/pull/92",
+        baseRefName: "main",
+        headRefName: "feature/native",
+      };
+      const { manager } = yield* makeManager({
+        providerScenario: { prListOtherwise: [pullRequest], pullRequest },
+      });
+      const committed = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit_push",
+        commitMessage: "Native change",
+      });
+      expect(committed.commit.status).toBe("created");
+      expect(committed.push.status).toBe("pushed");
+      expect((yield* manager.status({ cwd: repoDir })).kind).toBe("jj");
+      expect(
+        (yield* manager.branchPullRequest({ cwd: repoDir, branch: "feature/native" }))?.number,
+      ).toBe(92);
+      const workspace = NodePath.join(root, "review");
+      yield* manager.createWorktree({
+        cwd: repoDir,
+        refName: "feature/native",
+        newRefName: "feature/review",
+        path: workspace,
+      });
+      expect(NodeFS.existsSync(NodePath.join(workspace, ".jj"))).toBe(true);
+      expect(NodeFS.existsSync(NodePath.join(repoDir, ".git"))).toBe(false);
+      expect(NodeFS.readFileSync(NodePath.join(workspace, "feature.txt"), "utf8")).toBe(
+        "native change\n",
+      );
+    }),
+  );
+
   const setUpLocalCheckoutPullRequest = Effect.fnUntraced(function* (
     syncCheckoutWithPullHead = true,
     gitSpawnGate?: NonNullable<Parameters<typeof makeManager>[0]>["gitSpawnGate"],
@@ -4978,6 +5075,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const registry = yield* Layer.build(
           VcsDriverRegistry.layer.pipe(
             Layer.provide(VcsProjectConfig.layer),
+            Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-pr-checkout-" })),
             Layer.provide(VcsProcess.layer),
           ),
         );

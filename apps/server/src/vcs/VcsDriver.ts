@@ -6,10 +6,19 @@ import type {
   VcsInitInput,
   VcsListRemotesResult,
   VcsListWorkspaceFilesResult,
+  VcsDriverCapabilities,
+  VcsWorkspace,
+  ReviewBranchCommitsInput,
+  ReviewBranchCommitsResult,
+  ReviewDiffFileContentsInput,
+  ReviewDiffFileContentsResult,
+  ReviewDiffPreviewInput,
+  ReviewDiffPreviewResult,
   VcsRepositoryIdentity,
 } from "@t3tools/contracts";
 import { CheckpointRef } from "@t3tools/contracts";
 import * as VcsProcess from "./VcsProcess.ts";
+import type { VcsWorkflow } from "./VcsWorkflow.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 
@@ -96,10 +105,10 @@ export interface VcsDeleteCheckpointRefsInput {
 
 export interface VcsCheckpointOps {
   readonly prepareCheckpoint?: (cwd: string) => Effect.Effect<void>;
-  /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
+  /** The previous range, null if absent, or undefined if the driver did not inspect it. */
   readonly captureCheckpoint: (
     input: VcsCaptureCheckpointInput,
-  ) => Effect.Effect<VcsCheckpointRange | null, VcsError>;
+  ) => Effect.Effect<VcsCheckpointRange | null | undefined, VcsError>;
   /**
    * HEAD's commit when the folder matches it exactly: nothing staged, modified or untracked.
    * Null otherwise. One status, where a capture stages the whole worktree.
@@ -146,10 +155,15 @@ export interface VcsCheckpointOps {
 export class VcsDriver extends Context.Service<
   VcsDriver,
   {
+    readonly capabilities: VcsDriverCapabilities;
     readonly execute: (
       input: Omit<VcsProcess.VcsProcessInput, "command">,
     ) => Effect.Effect<VcsProcess.VcsProcessOutput, VcsError>;
+    readonly readGitBackend?: (
+      input: Omit<VcsProcess.VcsProcessInput, "command">,
+    ) => Effect.Effect<VcsProcess.VcsProcessOutput, VcsError>;
     readonly checkpoints: VcsCheckpointOps;
+    readonly workflow?: VcsWorkflow;
     readonly detectRepository: (
       cwd: string,
     ) => Effect.Effect<VcsRepositoryIdentity | null, VcsError>;
@@ -157,11 +171,21 @@ export class VcsDriver extends Context.Service<
     readonly listWorkspaceFiles: (
       cwd: string,
     ) => Effect.Effect<VcsListWorkspaceFilesResult, VcsError>;
+    readonly listWorkspaces: (cwd: string) => Effect.Effect<ReadonlyArray<VcsWorkspace>, VcsError>;
     readonly listRemotes: (cwd: string) => Effect.Effect<VcsListRemotesResult, VcsError>;
     readonly filterIgnoredPaths: (
       cwd: string,
       relativePaths: ReadonlyArray<string>,
     ) => Effect.Effect<ReadonlyArray<string>, VcsError>;
     readonly initRepository: (input: VcsInitInput) => Effect.Effect<void, VcsError>;
+    readonly getBranchCommits?: (
+      input: ReviewBranchCommitsInput,
+    ) => Effect.Effect<ReviewBranchCommitsResult, VcsError>;
+    readonly getDiffPreview?: (
+      input: ReviewDiffPreviewInput,
+    ) => Effect.Effect<ReviewDiffPreviewResult, VcsError>;
+    readonly getDiffFileContents?: (
+      input: ReviewDiffFileContentsInput,
+    ) => Effect.Effect<ReviewDiffFileContentsResult, VcsError>;
   }
 >()("t3/vcs/VcsDriver") {}

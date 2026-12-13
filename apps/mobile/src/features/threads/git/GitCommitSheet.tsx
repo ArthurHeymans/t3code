@@ -44,6 +44,7 @@ const retainedCommitDraftAtom = Atom.make<
 >(new Map()).pipe(Atom.keepAlive);
 
 export function GitCommitSheet(props: GitCommitSheetProps) {
+  const { environmentId, threadId } = props.route.params;
   const repository = gitRepositoryTargetFromRoute(props.route.params);
   const gt = useGT();
   const navigation = useNavigation();
@@ -89,6 +90,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const hasCurrentFiles = hasFullFiles && rawFilesError === null;
   const isDefaultRef = commitStatus?.isDefaultRef ?? false;
   const allFiles = hasCurrentFiles ? commitStatus.workingTree.files : [];
+  const vcsKind = commitStatus?.kind;
 
   const selectionKey =
     selectedThread !== null && selectedThreadCwd !== null
@@ -152,6 +154,17 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
     )
       return;
     const commitMessage = dialogCommitMessage.trim();
+    if (!featureBranch && isDefaultRef && vcsKind === "jj") {
+      navigation.navigate("GitConfirm", {
+        environmentId,
+        threadId,
+        confirmAction: "commit",
+        ...(repository ? { repositoryCwd: repository.cwd, repositoryName: repository.name } : {}),
+        ...(commitMessage ? { commitMessage } : {}),
+        ...(!allSelected ? { filePaths: selectedFiles.map((file) => file.path) } : {}),
+      });
+      return;
+    }
     const submitted = {
       refName: selectionBranch,
       excluded: excludedFiles,

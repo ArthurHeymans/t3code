@@ -8,6 +8,8 @@ import * as Path from "effect/Path";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as VcsProcess from "./VcsProcess.ts";
+import * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as ServerConfig from "../config.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 
 const processOutput = (stdout: string): VcsProcess.VcsProcessOutput => ({
@@ -26,6 +28,8 @@ const DETECT_COMMAND = "rev-parse --is-inside-work-tree --show-toplevel --git-co
 describe("VcsDriverRegistry", () => {
   const makeDiskBackedLayer = (rootDir: string, calls: string[]) =>
     VcsDriverRegistry.layer.pipe(
+      Layer.provide(GitVcsDriver.layer),
+      Layer.provide(ServerConfig.layerTest(rootDir, { prefix: "t3-vcs-registry-" })),
       Layer.provide(
         Layer.effect(
           VcsProcess.VcsProcess,

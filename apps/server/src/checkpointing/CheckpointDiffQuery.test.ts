@@ -45,6 +45,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointDiffQuery from "./CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
+import * as ServerConfig from "../config.ts";
 import { CheckpointRefUnavailableError, CheckpointTurnRangeUnavailableError } from "./Errors.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-08T12:00:00.000Z");
@@ -266,7 +267,12 @@ it.effect.each([false, true])(
 it.effect("shares the turn and full-thread diff budget across real Git batches", () => {
   const layerVcsProcess = VcsProcess.layer.pipe(Layer.provide(NodeServices.layer));
   const layerStore = Layer.fresh(CheckpointStore.layer).pipe(
-    Layer.provide(Layer.fresh(VcsDriverRegistry.layer).pipe(Layer.provide(layerVcsProcess))),
+    Layer.provide(
+      Layer.fresh(VcsDriverRegistry.layer).pipe(
+        Layer.provide(layerVcsProcess),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-checkpoint-diff-" })),
+      ),
+    ),
     Layer.provide(Layer.merge(NodeCrypto.layer, NodeServices.layer)),
   );
   const layerTest = Layer.mergeAll(layerProjectionRuntime(), layerStore, layerVcsProcess);

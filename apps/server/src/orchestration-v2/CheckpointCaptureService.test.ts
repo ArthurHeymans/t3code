@@ -503,7 +503,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                   IdAllocator.layer,
                   layerNoTrackedFolders,
                   checkpointStoreTestLayer({
-                    isGitRepository: () => Effect.succeed(true),
+                    supportsCheckpoints: () => Effect.succeed(true),
                     hasCheckpointRef: () => Effect.succeed(true),
                     captureCheckpoint: () => Effect.succeed(null),
                     diffCheckpoints: () => Effect.succeed(""),

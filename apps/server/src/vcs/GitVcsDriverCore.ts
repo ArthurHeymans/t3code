@@ -363,7 +363,7 @@ interface ParsedReviewNumstat {
 }
 
 // Parses `--numstat -z`, optionally preceded by `--raw` records that carry change type and blob OIDs.
-function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
+export function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
   const fields = stdout.split("\0");
   const changeTypes = new Map<string, ReviewDiffChangeType>();
   const rawByPath = new Map<string, ParsedReviewRawMeta>();
@@ -5205,6 +5205,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const status: GitVcsDriver.GitVcsDriver["Service"]["status"] = (input) =>
     statusDetails(input.cwd).pipe(
       Effect.map((details) => ({
+        kind: "git" as const,
         isRepo: details.isRepo,
         hasPrimaryRemote: details.hasOriginRemote,
         isDefaultRef: details.isDefaultBranch,

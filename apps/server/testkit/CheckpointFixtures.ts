@@ -150,7 +150,7 @@ export function checkpointStoreTestLayer(
   overrides: Partial<CheckpointStore.CheckpointStore["Service"]> = {},
 ): Layer.Layer<CheckpointStore.CheckpointStore> {
   return Layer.succeed(CheckpointStore.CheckpointStore, {
-    isGitRepository: () => Effect.succeed(false),
+    supportsCheckpoints: () => Effect.succeed(false),
     prepareProjectCheckpoint: unused("CheckpointStore.prepareProjectCheckpoint"),
     captureCheckpoint: unused("CheckpointStore.captureCheckpoint"),
     resolveCleanHead: () => Effect.succeed(null),

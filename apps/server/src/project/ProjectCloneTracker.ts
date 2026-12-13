@@ -90,6 +90,7 @@ interface TrackedClone {
     /** What git is given; may carry credentials and never leaves the server. */
     readonly cloneUrl: string;
     readonly destinationPath: string;
+    readonly vcsKind?: "git" | "jj";
     readonly repository: SourceControlRepositoryInfo | null;
     readonly protocol: SourceControlCloneProtocol;
     readonly subdirectory: string | null;
@@ -228,6 +229,7 @@ export const make = Effect.gen(function* () {
         remoteUrl: tracked.input.cloneUrl,
         destinationPath: tracked.input.destinationPath,
         protocol: tracked.input.protocol,
+        ...(tracked.input.vcsKind ? { vcsKind: tracked.input.vcsKind } : {}),
       },
       {
         onProgress: (update) =>
@@ -328,6 +330,7 @@ export const make = Effect.gen(function* () {
           hooks,
           input: {
             cloneUrl: prepared.cloneUrl,
+            ...(input.vcsKind ? { vcsKind: input.vcsKind } : {}),
             destinationPath: prepared.destinationPath,
             repository: prepared.repository,
             protocol: input.protocol ?? "auto",

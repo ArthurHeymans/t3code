@@ -401,6 +401,18 @@ export function dedupeRemoteBranchesWithLocalMatches(
   });
 }
 
+/** Shared by web, desktop menus, and mobile; unknown drivers fail closed. */
+export function supportsVcsWorkflowActions(
+  kind: VcsStatusLocalResult["kind"] | null | undefined,
+  supportsWorkflowActions?: boolean,
+): boolean {
+  return kind === "git" || (kind === "jj" && supportsWorkflowActions === true);
+}
+
+export function hasVcsRemoteStatus(status: VcsStatusResult): boolean {
+  return status.remoteStatusAvailable !== false;
+}
+
 const EMPTY_GIT_STATUS_REMOTE: VcsStatusRemoteResult = {
   hasUpstream: false,
   aheadCount: 0,
@@ -416,11 +428,15 @@ export function mergeGitStatusParts(
   return {
     ...local,
     ...(remote ?? EMPTY_GIT_STATUS_REMOTE),
+    ...(remote === null && local.isRepo ? { remoteStatusAvailable: false } : {}),
   };
 }
 
 function toRemoteStatusPart(status: VcsStatusResult): VcsStatusRemoteResult {
   return {
+    ...(status.remoteStatusAvailable === undefined
+      ? {}
+      : { remoteStatusAvailable: status.remoteStatusAvailable }),
     hasUpstream: status.hasUpstream,
     aheadCount: status.aheadCount,
     behindCount: status.behindCount,
@@ -434,7 +450,11 @@ function toRemoteStatusPart(status: VcsStatusResult): VcsStatusRemoteResult {
 
 function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
   return {
+    kind: status.kind,
     isRepo: status.isRepo,
+    ...(status.supportsWorkflowActions === undefined
+      ? {}
+      : { supportsWorkflowActions: status.supportsWorkflowActions }),
     ...(status.sourceControlProvider
       ? { sourceControlProvider: status.sourceControlProvider }
       : {}),
@@ -442,6 +462,7 @@ function toLocalStatusPart(status: VcsStatusResult): VcsStatusLocalResult {
     isDefaultRef: status.isDefaultRef,
     refName: status.refName,
     ...(status.headSha ? { headSha: status.headSha } : {}),
+    ...(status.jj === undefined ? {} : { jj: status.jj }),
     hasWorkingTreeChanges: status.hasWorkingTreeChanges,
     workingTree: status.workingTree,
     ...(status.branchChanges ? { branchChanges: status.branchChanges } : {}),
@@ -461,6 +482,7 @@ export function applyGitStatusStreamEvent(
       if (current === null) {
         return mergeGitStatusParts(
           {
+            kind: "unknown",
             isRepo: true,
             hasPrimaryRemote: false,
             isDefaultRef: false,

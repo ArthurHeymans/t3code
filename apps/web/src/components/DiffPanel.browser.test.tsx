@@ -250,6 +250,7 @@ function setup(failedBaseRef: string | null) {
   state.config = Atom.make(null);
   state.status = Atom.make(
     AsyncResult.success({
+      kind: "git" as const,
       isRepo: true,
       hasPrimaryRemote: true,
       isDefaultRef: false,
@@ -361,6 +362,7 @@ it.each([{ checkout: "the thread folder", repository: null }])(
     );
     const dirty = (insertions: number) =>
       AsyncResult.success({
+        kind: "git" as const,
         isRepo: true,
         hasPrimaryRemote: true,
         isDefaultRef: false,

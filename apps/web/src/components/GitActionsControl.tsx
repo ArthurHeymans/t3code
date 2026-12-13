@@ -143,6 +143,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
 import { useOpenLink } from "~/browser/useOpenLink";
+import { resolveVcsActionPresentation } from "~/vcsPresentation";
 
 /** The folder a Git actions control acts on: a thread's own folder or a tracked repository. */
 export interface GitActionsTarget {
@@ -1035,6 +1036,10 @@ function CheckoutGitActionsControl({
     configAtom,
     (config) => config?.settings.offeredSourceControlProviders,
   );
+  const canInitializeJj = useAtomValue(
+    configAtom,
+    (config) => config?.environment.capabilities.jujutsuWorkflows === true,
+  );
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeEnvironmentId,
     availableEditors ?? [],
@@ -1075,6 +1080,10 @@ function CheckoutGitActionsControl({
   const isRepo = gitStatus?.isRepo ?? true;
   const hasPrimaryRemote = gitStatus?.hasPrimaryRemote ?? false;
   const gitStatusForActions = gitStatus;
+  const vcsActionPresentation = resolveVcsActionPresentation(
+    gitStatus?.kind,
+    gitStatus?.supportsWorkflowActions,
+  );
   const ignoreWhitespaceSetting = useClientSettings((settings) => settings.diffIgnoreWhitespace);
   const ignoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
@@ -1174,6 +1183,7 @@ function CheckoutGitActionsControl({
   const selectedDeletions = selectedFiles.reduce((sum, f) => sum + f.deletions, 0);
 
   const initAction = useVcsInitAction(sourceControlScope);
+  const jjInitAction = useVcsInitAction(sourceControlScope, "jj");
   const runImmediateGitAction = useGitStackedAction(sourceControlScope);
   const pullAction = useVcsPullAction(sourceControlScope);
   const isGitActionRunning = useSourceControlActionRunning(
@@ -1270,6 +1280,7 @@ function CheckoutGitActionsControl({
       actionBranch
     ) {
       if (
+        action !== "commit" &&
         action !== "push" &&
         action !== "create_pr" &&
         action !== "commit_push" &&
@@ -1303,6 +1314,7 @@ function CheckoutGitActionsControl({
       ...(commitMessage ? { commitMessage } : {}),
       ...(featureBranch ? { featureBranch } : {}),
       ...(expectedBranch !== undefined ? { expectedBranch } : {}),
+      ...(skipDefaultBranchPrompt && !featureBranch ? { confirmedDefaultRef: true } : {}),
       ...(filePaths ? { filePaths } : {}),
       ...(owner?.threadId ? { threadId: owner.threadId } : {}),
       ...(owner?.projectId ? { projectId: owner.projectId } : {}),
@@ -1438,7 +1450,7 @@ function CheckoutGitActionsControl({
           toastManager.add(
             stackedThreadToast({
               type: "error",
-              title: gt`Pull failed`,
+              title: gitStatusForActions?.kind === "jj" ? gt`Fetch failed` : gt`Pull failed`,
               description: toBranchActionErrorMessage(error, messages),
               timeout: errorToastTiming.timeout,
               ...(threadToastData !== undefined ? { data: threadToastData } : {}),
@@ -1448,12 +1460,19 @@ function CheckoutGitActionsControl({
         }
 
         const pullResult = result.value;
-        const title = pullResult.status === "pulled" ? gt`Pulled` : gt`Already up to date`;
+        const title =
+          pullResult.status === "pulled"
+            ? gitStatusForActions?.kind === "jj"
+              ? gt`Fetched`
+              : gt`Pulled`
+            : gt`Already up to date`;
         const description =
           pullResult.status === "pulled"
-            ? pullResult.upstreamRef
-              ? gt`Updated ${{ ref: pullResult.refName }} from ${{ upstream: pullResult.upstreamRef }}`
-              : gt`Updated ${{ ref: pullResult.refName }} from upstream`
+            ? gitStatusForActions?.kind === "jj"
+              ? gt`Fetched remote bookmarks`
+              : pullResult.upstreamRef
+                ? gt`Updated ${{ ref: pullResult.refName }} from ${{ upstream: pullResult.upstreamRef }}`
+                : gt`Updated ${{ ref: pullResult.refName }} from upstream`
             : gt`${{ ref: pullResult.refName }} is already synchronized.`;
         setInlineSuccess({
           title,
@@ -1519,7 +1538,11 @@ function CheckoutGitActionsControl({
   };
 
   const canPublishRepository =
-    canWriteSourceControl && isRepo && gitStatusForActions !== null && !hasPrimaryRemote;
+    canWriteSourceControl &&
+    isRepo &&
+    gitStatusForActions !== null &&
+    !hasPrimaryRemote &&
+    vcsActionPresentation.supportsGitWorkflowActions;
   const isDetachedHead = gitStatusForActions?.refName === null;
   const isCleanAndBehind =
     gitStatusForActions !== null &&
@@ -1538,9 +1561,9 @@ function CheckoutGitActionsControl({
   const refreshStatusForEmptyMenu = () =>
     requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
 
-  const initializeGit = () => {
+  const initializeRepository = (kind: "git" | "jj") => {
     void (async () => {
-      const result = await initAction.run();
+      const result = await (kind === "jj" ? jjInitAction : initAction).run();
       if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
         return;
       }
@@ -1548,13 +1571,15 @@ function CheckoutGitActionsControl({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Git initialization failed`,
+          title: gt`Repository initialization failed`,
           description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
     })();
   };
+  const initializeGit = () => initializeRepository("git");
+  const initializeJJ = () => initializeRepository("jj");
   const gitItems = (
     <>
       {gitActionMenuItems.map((item) => {
@@ -1615,14 +1640,16 @@ function CheckoutGitActionsControl({
       ) : null}
       {isDetachedHead && (
         <p className="px-2 py-1.5 text-xs text-warning">
-          {gt`Detached HEAD: create and check out a branch to enable push and ${select(
-            { term: changeRequestTermKind(changeRequestTerminology) },
-            {
-              mr: "merge request",
-              cr: "change request",
-              other: "pull request",
-            },
-          )} actions.`}
+          {gitStatusForActions?.kind === "jj"
+            ? gt`Create or select an unambiguous bookmark before publishing.`
+            : gt`Detached HEAD: create and check out a branch to enable push and ${select(
+                { term: changeRequestTermKind(changeRequestTerminology) },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} actions.`}
         </p>
       )}
       {isCleanAndBehind && (
@@ -1639,20 +1666,52 @@ function CheckoutGitActionsControl({
   return (
     <>
       {!showActions ? null : !isRepo ? (
-        <ThreadDetailsControl
-          size="xs"
-          variant="ghost"
-          part="row"
-          panel
-          disabled={!canWriteSourceControl || initAction.isPending}
-          onClick={initializeGit}
-        >
-          <GitBranchPlusIcon className="size-3.5" aria-hidden />
-          <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-            {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
-          </span>
-        </ThreadDetailsControl>
-      ) : quietEmptyDraft || (compact && !gitActionProgress && !visibleInlineSuccess) ? null : (
+        <>
+          <ThreadDetailsControl
+            size="xs"
+            variant="ghost"
+            part="row"
+            panel
+            disabled={!canWriteSourceControl || initAction.isPending}
+            onClick={initializeGit}
+          >
+            <GitBranchPlusIcon className="size-3.5" aria-hidden />
+            <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+              {initAction.isPending ? <T>Initializing...</T> : <T>Initialize Git</T>}
+            </span>
+          </ThreadDetailsControl>
+          {canInitializeJj ? (
+            <ThreadDetailsControl
+              size="xs"
+              variant="ghost"
+              part="row"
+              panel
+              disabled={!canWriteSourceControl || initAction.isPending || jjInitAction.isPending}
+              onClick={initializeJJ}
+            >
+              <GitBranchPlusIcon className="size-3.5" aria-hidden />
+              <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                <T>Initialize JJ</T>
+              </span>
+            </ThreadDetailsControl>
+          ) : null}
+        </>
+      ) : quietEmptyDraft ||
+        (compact &&
+          !gitActionProgress &&
+          !visibleInlineSuccess) ? null : !vcsActionPresentation.supportsGitWorkflowActions ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={<ThreadDetailsControl size="xs" variant="ghost" part="row" panel disabled />}
+          >
+            <InfoIcon className="size-3.5" aria-hidden />
+            <span className="ml-0.5">Git actions unavailable</span>
+          </TooltipTrigger>
+          <TooltipPopup side="bottom" className="max-w-80">
+            {vcsActionPresentation.unsupportedGitWorkflowDescription}
+          </TooltipPopup>
+        </Tooltip>
+      ) : (
         <div
           role="group"
           aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}

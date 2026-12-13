@@ -23,6 +23,7 @@ import { sourceControlDefinitions } from "../sourceControl/sourceControlDefiniti
 import { gitVersionAtLeast } from "../vcs/GitVcsDriverCore.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 const DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY = 512;
 // Minute-by-minute sweeps need cached hits; clone, publish and PR discovery force refresh.
@@ -294,6 +295,7 @@ function buildRepositoryIdentity(input: {
 class RepositoryIdentityCacheKey extends Data.Class<{
   readonly rootPath: string;
   readonly isBare: boolean;
+  readonly isJj?: boolean;
 }> {}
 
 const gitEnv = (platform: NodeJS.Platform): NodeJS.ProcessEnv => ({
@@ -476,6 +478,58 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
   });
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const vcs = Option.getOrNull(yield* Effect.serviceOption(VcsDriverRegistry.VcsDriverRegistry));
+  const detect = (cwd: string) =>
+    vcs ? vcs.detect({ cwd }).pipe(Effect.orElseSucceed(() => null)) : Effect.succeed(null);
+  const resolveRoot = Effect.fnUntraced(function* (cwd: string) {
+    const handle = yield* detect(cwd);
+    return handle?.kind === "jj"
+      ? new RepositoryIdentityCacheKey({
+          rootPath: handle.repository.rootPath,
+          isBare: false,
+          isJj: true,
+        })
+      : yield* resolveRepositoryIdentityCacheKey(cwd).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+  });
+  const resolveIdentity = Effect.fnUntraced(function* (
+    cacheKey: RepositoryIdentityCacheKey,
+    stamp?: string,
+  ) {
+    if (cacheKey.isJj) {
+      const handle = yield* detect(cacheKey.rootPath);
+      if (handle?.kind !== "jj") return new Unresolved({ stamp: undefined });
+      const inventory = yield* handle.driver
+        .listRemotes(cacheKey.rootPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      const remotes = new Map(inventory?.remotes.map((remote) => [remote.name, remote.url]));
+      const remote = pickPrimaryRemote(remotes, "");
+      if (!remote) return new Unresolved({ stamp: undefined });
+      const resolveUrl = (url: string) =>
+        sshResolvedRemoteUrl(url).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+        );
+      const keyUrl = yield* resolveUrl(remote.remoteUrl);
+      const originUrl = remotes.get("origin");
+      const originKeyUrl =
+        originUrl === undefined || originUrl === remote.remoteUrl
+          ? keyUrl
+          : yield* resolveUrl(originUrl);
+      return buildRepositoryIdentity({
+        ...remote,
+        keyUrl,
+        originUrl,
+        originKeyUrl,
+        rootPath: cacheKey.rootPath,
+      });
+    }
+    return yield* resolveRepositoryIdentityFromCacheKey(cacheKey, stamp).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+    );
+  });
   const cacheCapacity = options.cacheCapacity ?? DEFAULT_REPOSITORY_IDENTITY_CACHE_CAPACITY;
   const refine = options.refine ?? Effect.succeed;
   const timeToLive = (exit: Exit.Exit<unknown, unknown>) =>
@@ -491,15 +545,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     string,
     RepositoryIdentityCacheKey | null,
     RepositoryIdentityUnavailableError
-  >(
-    (cwd) =>
-      resolveRepositoryIdentityCacheKey(cwd).pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      ),
-    { capacity: cacheCapacity, timeToLive },
-  );
+  >(resolveRoot, { capacity: cacheCapacity, timeToLive });
 
   // Global and system config can add a remote or an include to every repository. Git names
   // those files whether or not they exist yet; when it cannot, misses keep the short TTL.
@@ -550,7 +596,7 @@ export const make = Effect.fn("RepositoryIdentityResolver.make")(function* (
     (cacheKey: RepositoryIdentityCacheKey) =>
       // Stamped before Git reads the files, so a write in between changes the next comparison.
       configStamp(cacheKey).pipe(
-        Effect.flatMap((stamp) => resolveRepositoryIdentityFromCacheKey(cacheKey, stamp)),
+        Effect.flatMap((stamp) => resolveIdentity(cacheKey, stamp)),
         Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
         Effect.filterOrElse(
           (identity): identity is Unresolved => identity instanceof Unresolved,

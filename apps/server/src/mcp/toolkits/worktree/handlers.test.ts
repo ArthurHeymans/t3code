@@ -153,6 +153,7 @@ const handoffFrom = <A, E>(
           ...real,
           localStatus: () =>
             Effect.succeed({
+              kind: "git",
               isRepo: options?.plainFolderRepositories === undefined,
               hasPrimaryRemote: false,
               isDefaultRef: options?.plainFolderRepositories === undefined,

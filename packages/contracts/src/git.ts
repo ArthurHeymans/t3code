@@ -83,6 +83,8 @@ const GitRunStackedActionToast = Schema.Struct({
 export type GitRunStackedActionToast = typeof GitRunStackedActionToast.Type;
 
 export const VcsRef = Schema.Struct({
+  /** Workspaces name a working copy; they are not publishable bookmarks. */
+  kind: Schema.optional(Schema.Literals(["branch", "bookmark", "workspace"])),
   name: GitRefName,
   isRemote: Schema.optional(Schema.Boolean),
   remoteName: Schema.optional(GitRefName),
@@ -142,6 +144,8 @@ export const GitRunStackedActionInput = Schema.Struct({
   featureBranch: Schema.optional(Schema.Boolean),
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
+  /** Explicit consent to advance the default bookmark, not a branch-creation preference. */
+  confirmedDefaultRef: Schema.optional(Schema.Boolean),
   filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
@@ -154,6 +158,8 @@ export const VcsListRefsInput = Schema.Struct({
   cursor: Schema.optional(NonNegativeInt),
   includeMatchingRemoteRefs: Schema.optional(Schema.Boolean),
   refKind: Schema.optional(Schema.Literals(["all", "local", "remote"])),
+  /** Explicit inventory consumers only; workspace revisions are not bookmark bases. */
+  includeWorkspaces: Schema.optional(Schema.Boolean),
   refresh: Schema.optional(Schema.Boolean),
   limit: Schema.optional(
     PositiveInt.check(Schema.isLessThanOrEqualTo(GIT_LIST_BRANCHES_MAX_LIMIT)),
@@ -227,12 +233,20 @@ const VcsStatusChangeRequest = Schema.Struct({
 });
 
 const VcsStatusLocalShape = {
+  kind: VcsDriverKind.pipe(Schema.withDecodingDefaultKey(Effect.succeed("git" as const))),
   isRepo: Schema.Boolean,
   sourceControlProvider: Schema.optional(SourceControlProviderInfo),
+  supportsWorkflowActions: Schema.optional(Schema.Boolean),
   hasPrimaryRemote: Schema.Boolean,
   isDefaultRef: Schema.Boolean,
   refName: Schema.NullOr(GitRefName),
   headSha: Schema.optional(TrimmedNonEmptyString),
+  jj: Schema.optional(
+    Schema.Struct({
+      changeId: TrimmedNonEmptyStringSchema,
+      bookmarks: Schema.Array(GitRefName),
+    }),
+  ),
   hasWorkingTreeChanges: Schema.Boolean,
   workingTree: Schema.Struct({
     // Absolute worktree root on the environment that every files[].path is
@@ -261,6 +275,7 @@ const VcsStatusLocalShape = {
 };
 
 const VcsStatusRemoteShape = {
+  remoteStatusAvailable: Schema.optional(Schema.Boolean),
   hasUpstream: Schema.Boolean,
   aheadCount: NonNegativeInt,
   behindCount: NonNegativeInt,

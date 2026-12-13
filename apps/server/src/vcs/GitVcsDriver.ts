@@ -126,6 +126,7 @@ export interface GitLocalStatusOptions {
 }
 
 export interface GitRemoteStatusDetails {
+  publication?: { readonly name: string; readonly remoteName: string; readonly remoteRef: string };
   isRepo: boolean;
   hasPrimaryRemote: boolean;
   defaultBranch: string | null;
@@ -816,9 +817,58 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     });
   });
 
+  const capabilities = {
+    kind: "git" as const,
+    supportsWorktrees: true,
+    supportsWorkspaceSelection: true,
+    supportsBookmarks: false,
+    supportsAtomicSnapshot: false,
+    supportsPushDefaultRemote: true,
+    ignoreClassifier: "native" as const,
+  };
+
   // Shares detectRepository's answer, so a work tree Git redirects elsewhere fails here too.
   const isInsideWorkTree: VcsDriver.VcsDriver["Service"]["isInsideWorkTree"] = (cwd) =>
     detectRepository(cwd).pipe(Effect.map((repository) => repository !== null));
+
+  const listWorkspaces: VcsDriver.VcsDriver["Service"]["listWorkspaces"] = (cwd) =>
+    gitCommand(
+      vcsProcess,
+      "GitVcsDriver.listWorkspaces",
+      cwd,
+      ["worktree", "list", "--porcelain", "-z"],
+      {
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+        maxOutputBytes: 256 * 1024,
+      },
+    ).pipe(
+      Effect.map((result) => {
+        if (result.exitCode !== 0) return [];
+        const workspaces: Array<{ name: string; path: string; current: boolean }> = [];
+        let workspacePath: string | null = null;
+        let refName: string | null = null;
+        const flush = () => {
+          if (workspacePath !== null) {
+            workspaces.push({
+              name: refName ?? path.basename(workspacePath),
+              path: path.normalize(path.resolve(workspacePath)),
+              current: false,
+            });
+          }
+          workspacePath = null;
+          refName = null;
+        };
+        for (const field of result.stdout.split("\0")) {
+          if (field === "") flush();
+          else if (field.startsWith("worktree ")) workspacePath = field.slice("worktree ".length);
+          else if (field.startsWith("branch refs/heads/"))
+            refName = field.slice("branch refs/heads/".length);
+        }
+        flush();
+        return workspaces;
+      }),
+    );
 
   const execute: VcsDriver.VcsDriver["Service"]["execute"] = (input) =>
     gitCommand(vcsProcess, input.operation, input.cwd, input.args, {
@@ -3253,11 +3303,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
 
   return {
+    capabilities,
     execute,
     checkpoints,
     detectRepository,
     isInsideWorkTree,
     listWorkspaceFiles,
+    listWorkspaces,
     listRemotes,
     filterIgnoredPaths,
     initRepository,

@@ -72,16 +72,13 @@ export interface DeleteCheckpointRefsInput {
 export class CheckpointStore extends Context.Service<
   CheckpointStore,
   {
-    readonly isGitRepository: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
+    readonly supportsCheckpoints: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
     readonly prepareProjectCheckpoint: (
       cwd: string,
     ) => Effect.Effect<void, never, ProjectStore.ProjectStoreV2>;
 
-    /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
-    readonly captureCheckpoint: (
-      input: CaptureCheckpointInput,
-    ) => Effect.Effect<VcsCheckpointRange | null, CheckpointStoreError>;
+    readonly captureCheckpoint: VcsCheckpointOps["captureCheckpoint"];
 
     /**
      * HEAD's commit when the folder matches it exactly: nothing staged, modified or untracked.
@@ -152,11 +149,12 @@ export const make = Effect.gen(function* () {
     return handle.driver.checkpoints satisfies VcsCheckpointOps;
   });
 
-  // The registry reads an unreadable repository as none; ask Git again so that fails here.
-  const isGitRepository: CheckpointStore["Service"]["isGitRepository"] = Effect.fn(
-    "CheckpointStore.isGitRepository",
+  const supportsCheckpoints: CheckpointStore["Service"]["supportsCheckpoints"] = Effect.fn(
+    "CheckpointStore.supportsCheckpoints",
   )(function* (cwd) {
-    if ((yield* vcsRegistry.detect({ cwd, requestedKind: "git" })) !== null) return true;
+    const handle = yield* vcsRegistry.detect({ cwd });
+    if (handle) return handle.driver.checkpoints !== undefined;
+    // Read failures are errors for checkpoints, not proof the folder has no repository.
     const git = yield* vcsRegistry.get("git");
     return (yield* git.detectRepository(cwd)) !== null;
   });
@@ -231,8 +229,8 @@ export const make = Effect.gen(function* () {
   });
 
   return CheckpointStore.of({
-    isGitRepository,
     prepareProjectCheckpoint,
+    supportsCheckpoints,
     captureCheckpoint,
     resolveCleanHead,
     captureHeadCheckpoint,

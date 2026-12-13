@@ -111,6 +111,7 @@ const layerFor = (state: State) => {
   ).pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerNode));
   const layerVcs = VcsDriverRegistry.layer.pipe(
     Layer.provide(VcsProcess.layer.pipe(Layer.provide(layerNode))),
+    Layer.provide(layerConfig),
   );
   const layerCheckpointStore = CheckpointStore.layer.pipe(
     Layer.provide(layerVcs),

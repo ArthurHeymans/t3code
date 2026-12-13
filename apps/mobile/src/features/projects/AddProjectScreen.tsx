@@ -133,6 +133,7 @@ interface EnvironmentOption {
   readonly ghqCloneLayout: boolean;
   readonly offeredSourceControlProviders: OfferedSourceControlProviders | undefined;
   readonly isPinned: boolean;
+  readonly supportsJujutsuWorkflows: boolean;
 }
 
 const environmentBaseOrder = Order.mapInput(
@@ -501,6 +502,7 @@ function useEnvironmentOptions(
         ghqCloneLayout: config?.settings.ghqCloneLayout === true,
         offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
         isPinned: runtime?.isPinned ?? false,
+        supportsJujutsuWorkflows: config?.environment.capabilities.jujutsuWorkflows === true,
       };
     });
     return Arr.sort(
@@ -1663,6 +1665,7 @@ export function AddProjectDestinationScreen(props: {
   );
   const canCloneProject = canWriteSourceControl && canCreateProject;
   const remoteUrl = stringParam(props.remoteUrl);
+  const [cloneWithJj, setCloneWithJj] = useState(false);
   const repositoryTitle = stringParam(props.repositoryTitle);
   const prompt = stringParam(props.prompt);
   const repositoryName = stringParam(props.repositoryName)?.trim() ?? "";
@@ -1756,6 +1759,7 @@ export function AddProjectDestinationScreen(props: {
         remoteUrl,
         destinationPath: resolved.path,
         ...(props.subdirectory ? { subdirectory: props.subdirectory } : {}),
+        ...(cloneWithJj && environment.supportsJujutsuWorkflows ? { vcsKind: "jj" } : {}),
       },
     });
     if (AsyncResult.isFailure(startResult)) {
@@ -1822,6 +1826,31 @@ export function AddProjectDestinationScreen(props: {
       {environment ? (
         <>
           <ProjectPathInput value={pathInput} onChangeText={setPathInput} onSubmit={submitPath} />
+          {environment.supportsJujutsuWorkflows ? (
+            <ListSection>
+              <ListRow
+                isFirst
+                title="Use Jujutsu"
+                icon={
+                  <SymbolView
+                    name="arrow.triangle.branch"
+                    size={20}
+                    tintColorClassName="accent-icon-muted"
+                    type="monochrome"
+                  />
+                }
+                subtitle="Clone as a colocated JJ repository"
+                right={
+                  <ThemedSwitch
+                    accessibilityLabel="Use Jujutsu"
+                    value={cloneWithJj}
+                    onValueChange={setCloneWithJj}
+                  />
+                }
+                onPress={() => setCloneWithJj((value) => !value)}
+              />
+            </ListSection>
+          ) : null}
           <PrimaryActionButton
             label={
               clonedProject
