@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -733,6 +734,27 @@ const advertisedArgumentsOnly = (tool: Tool.Any) => {
   );
 };
 
+const toolArguments = (tool: Tool.Any) => {
+  const args = advertisedArgumentsOnly(tool);
+  if (tool.name !== "request_secret") return args;
+  // Some clients fill omitted strings with "". Never trim a pasted secret.
+  return args.pipe(
+    Schema.decodeTo(
+      Schema.Record(Schema.String, Schema.Unknown),
+      SchemaTransformation.transform({
+        decode: (input) => {
+          const normalized = { ...input };
+          for (const key of ["url", "placeholder", "value", "clientRequestId"]) {
+            if (normalized[key] === "") delete normalized[key];
+          }
+          return normalized;
+        },
+        encode: (input) => input,
+      }),
+    ),
+  );
+};
+
 /** Decode with the advertised JSON codec, which permits null for optional fields that the raw schema rejects. */
 const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
@@ -740,9 +762,7 @@ const decodeAsAdvertised = <Tools extends Record<string, Tool.Any>>(
   Toolkit.make(
     ...Object.values(toolkit.tools).map((tool) =>
       tool.setParameters(
-        advertisedArgumentsOnly(tool).pipe(
-          Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema)),
-        ),
+        toolArguments(tool).pipe(Schema.decodeTo(Schema.toCodecJson(tool.parametersSchema))),
       ),
     ),
   ) as unknown as Toolkit.Toolkit<Tools>;

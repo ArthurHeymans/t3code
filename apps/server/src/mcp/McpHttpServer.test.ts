@@ -279,6 +279,7 @@ const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapsh
 const layerRecordingTools = (calls: Array<unknown>) => {
   const RecordingToolkit = Toolkit.make(
     OrchestratorToolkit.tools.delegate_task,
+    OrchestratorToolkit.tools.request_secret,
     OrchestratorToolkit.tools.t3_thread_list,
     OrchestratorToolkit.tools.t3_thread_read,
     OrchestratorToolkit.tools.t3_thread_wait,
@@ -299,6 +300,7 @@ const layerRecordingTools = (calls: Array<unknown>) => {
     RecordingToolkit,
     McpToolAccess.toLayer(RecordingToolkit, {
       delegate_task: record,
+      request_secret: record,
       t3_thread_list: record,
       t3_thread_read: record,
       t3_thread_wait: record,
@@ -569,6 +571,30 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
     expect(calls[1]).toEqual(calls[0]);
     expect(calls[3]).toEqual(calls[2]);
     expect(calls[4]).toStrictEqual({ projectId: "project-1", projectIcon: null });
+  }).pipe(Effect.provide(layerRecordingTools(calls)));
+});
+
+it.effect("opens a secret card when a client fills its optional strings with empty values", () => {
+  const calls: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const card = { label: "sudo password", reason: "Run a local command", delivery: "file" };
+    yield* callTool("request_secret", card);
+    yield* callTool("request_secret", { ...card, value: null });
+    yield* callTool("request_secret", {
+      ...card,
+      value: "",
+      url: "",
+      placeholder: "",
+      clientRequestId: "",
+    });
+    yield* callTool("request_secret", { ...card, value: "  " });
+
+    const fields = [
+      { name: "wifi", label: "Wi-Fi passphrase", secret: true },
+      { name: "sudo", label: "Local sudo password", secret: true },
+    ];
+    yield* callTool("request_secret", { ...card, fields, value: "" });
+    expect(calls).toEqual([card, card, card, { ...card, value: "  " }, { ...card, fields }]);
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
