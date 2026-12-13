@@ -117,6 +117,7 @@ const PR_PREPARE_RESULT = {
 };
 
 const statusLocal = (refName = "feature/test", omitFiles = true): VcsStatusLocalResult => ({
+  kind: "git",
   isRepo: true,
   hasPrimaryRemote: true,
   isDefaultRef: false,

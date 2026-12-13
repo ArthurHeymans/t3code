@@ -205,7 +205,7 @@ export function makePullRequestServiceHarness(
           layerServerSettings,
           TestSourceControlHost.layer(),
           VcsDriverRegistry.layer.pipe(
-            Layer.provide(VcsProcess.layer),
+            Layer.provide(Layer.merge(VcsProcess.layer, layerServerConfig)),
             Layer.provide(NodeServices.layer),
           ),
         ),

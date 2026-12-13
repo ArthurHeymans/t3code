@@ -15,6 +15,7 @@ vi.mock("@t3tools/client-runtime/state/vcs", () => ({
 
 const status = (changes: Partial<VcsStatusResult> = {}) =>
   AsyncResult.success({
+    kind: "git",
     isRepo: true,
     hasPrimaryRemote: true,
     isDefaultRef: true,

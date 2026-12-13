@@ -45,6 +45,7 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 
 const baseLocalStatus: VcsStatusLocalResult = {
+  kind: "git",
   isRepo: true,
   sourceControlProvider: {
     kind: SourceControlProviderKind.make("github"),
@@ -83,6 +84,9 @@ function makeTestWorkflowService(
   const unimplemented = (method: string) => Effect.die(`unexpected GitWorkflowService.${method}`);
   return GitWorkflowService.GitWorkflowService.of({
     repositoryRoot: () => Effect.succeed("/repo"),
+    isRepository: () => unimplemented("isRepository"),
+    validateWorktreePath: () => unimplemented("validateWorktreePath"),
+    recoverWorktree: () => unimplemented("recoverWorktree"),
     hasCommit: () => unimplemented("hasCommit"),
     hasRefNamed: () => unimplemented("hasRefNamed"),
     status: () => unimplemented("status"),

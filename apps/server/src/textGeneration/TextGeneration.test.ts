@@ -80,15 +80,18 @@ const layerProviderInstanceRegistry = (instances: ReadonlyArray<ProviderInstance
     ),
   ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty));
 
+const layerServerConfig = ServerConfig.layerTest(process.cwd(), {
+  prefix: "t3code-text-generation-test-",
+});
 const layerEmptySourceControlRegistry = Layer.effect(
   SourceControlProviderRegistry.SourceControlProviderRegistry,
   SourceControlProviderRegistry.makeWithProviders([]),
 ).pipe(
   Layer.provide(
     Layer.mergeAll(
-      VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer)),
+      VcsDriverRegistry.layer.pipe(Layer.provide(Layer.merge(VcsProcess.layer, layerServerConfig))),
       TestSourceControlHost.layer(),
-      ServerConfig.layerTest(process.cwd(), { prefix: "t3code-text-generation-test-" }),
+      layerServerConfig,
     ),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

@@ -497,6 +497,7 @@ describe("turnDiffSections", () => {
 
 describe("repositorySectionSummary", () => {
   const baseStatus: VcsStatusResult = {
+    kind: "git",
     isRepo: true,
     hasPrimaryRemote: true,
     isDefaultRef: false,

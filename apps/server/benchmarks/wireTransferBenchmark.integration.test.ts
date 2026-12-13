@@ -723,6 +723,7 @@ function makeVcsLocalStatus(fileCount: number, editRevision: number): VcsStatusL
   const insertions = files.reduce((total, file) => total + file.insertions, 0);
   const deletions = files.reduce((total, file) => total + file.deletions, 0);
   return {
+    kind: "git",
     isRepo: true,
     sourceControlProvider: {
       kind: SourceControlProviderKind.make("github"),

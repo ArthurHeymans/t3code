@@ -1224,6 +1224,7 @@ export const ServerUpdateRefusal = Schema.Struct({
 export type ServerUpdateRefusal = typeof ServerUpdateRefusal.Type;
 
 export const ServerConfig = Schema.Struct({
+  localConnections: Schema.optionalKey(Schema.Boolean),
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
   cwd: TrimmedNonEmptyString,

@@ -186,7 +186,10 @@ const makeRealGitRollbackLayer = (options: {
     Layer.provide(NodeServices.layer),
   );
   const vcsProcessLayer = VcsProcess.layer.pipe(Layer.provide(NodeServices.layer));
-  const vcsLayer = Layer.fresh(VcsDriverRegistry.layer).pipe(Layer.provide(vcsProcessLayer));
+  const vcsLayer = Layer.fresh(VcsDriverRegistry.layer).pipe(
+    Layer.provide(vcsProcessLayer),
+    Layer.provide(serverConfigLayer),
+  );
   const gitDriverLayer = GitVcsDriver.layer.pipe(
     Layer.provide(serverConfigLayer),
     Layer.provide(NodeServices.layer),

@@ -39,6 +39,27 @@ On web and desktop enable **Settings → Appearance → Thread details → Git a
 
 Choose **Add Project** to select a host or paste a Git URL. **New project** initializes a repository under `~/.t3/projects`. For a local repo without a remote, **Git actions → Publish Repository** adds `origin` and pushes your commits.
 
+## Use Jujutsu
+
+Install [Jujutsu](https://jj-vcs.github.io/jj/) 0.39 or newer on the machine running your
+T3 Code server. Add an existing JJ checkout, choose **Use Jujutsu** when cloning, or
+initialize an empty directory with Jujutsu. Clones keep Git metadata alongside JJ;
+existing non-colocated Git-backed repositories and secondary JJ workspaces are supported too.
+
+Commit records the working-copy change; selected-file commits leave other edits in the
+next change. Publishing requires an unambiguous local bookmark and pushes only that
+bookmark. For feature work, create a feature bookmark; committing on the default bookmark
+requires an explicit choice. If trunk bookmarks the working-copy change itself, separate
+that change in JJ before creating a feature bookmark.
+
+**Fetch** imports remote bookmarks using native JJ behavior. T3 Code performs no separate
+rebase or reset, but JJ can move an empty working copy when a remote bookmark is deleted.
+Use JJ to resolve divergent bookmarks or update a stale workspace (`jj workspace update-stale`).
+New workspaces start from stable bookmark history rather than another workspace's pending edits.
+JJ's file-tracking rules and size limits still apply; use `jj file track` for files that are not auto-tracked.
+Pruning operation history and rebuilding JJ's index can make old checkpoints unavailable for native
+restore. Their objects and diffs remain retained; a failed restore leaves your files unchanged.
+
 ## Review turn changes
 
 On web or desktop open **Diff** in the right panel. In the source picker choose **Latest turn** or **Turn** and a number. Select lines and leave comments, then send the collected feedback from the composer. These comments go to the agent.

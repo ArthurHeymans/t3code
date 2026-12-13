@@ -135,6 +135,11 @@ function makeRegistry(input: {
       Layer.mergeAll(
         VcsDriverRegistry.layer.pipe(
           Layer.provide(vcsProcessLayer),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-source-control-registry-test-",
+            }).pipe(Layer.provide(NodeServices.layer)),
+          ),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
         TestSourceControlHost.layer({

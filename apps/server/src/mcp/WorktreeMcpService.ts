@@ -594,12 +594,16 @@ const make = Effect.gen(function* () {
       worktreePath !== workspaceRoot &&
       (yield* fileSystem.exists(worktreePath))
     ) {
-      const worktreeRefs = yield* gitWorkflow.listRefs({ ...refs, cwd: worktreePath });
+      const worktreeRefs = yield* gitWorkflow.listRefs({
+        ...refs,
+        includeWorkspaces: true,
+        cwd: worktreePath,
+      });
       if (worktreeRefs.isRepo) {
         return worktreeRefs;
       }
     }
-    return yield* gitWorkflow.listRefs({ ...refs, cwd: workspaceRoot });
+    return yield* gitWorkflow.listRefs({ ...refs, includeWorkspaces: true, cwd: workspaceRoot });
   });
 
   return WorktreeMcpService.of({ handoff, status, listRefs });

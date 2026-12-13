@@ -796,7 +796,7 @@ export const make = Effect.gen(function* () {
           { branch: divergence.refName, value, fingerprint },
           { publish: true },
         );
-        upstreamReads.set(cwd, divergence.details);
+        if (divergence.details) upstreamReads.set(cwd, divergence.details);
       }
       break;
     }

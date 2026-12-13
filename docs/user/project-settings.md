@@ -15,6 +15,7 @@ For sparse checkout set `worktreeSparsePatternsPath` in `t3.json` to a repo-rela
 **Settings → Worktrees → Cleanup** is off by default. Choose inactivity, settlement or merge rules. **Settings → Maintenance → Cleanup → Delete now** runs them immediately. Active sessions and shared worktrees are protected.
 
 - **Uncommitted changes** protects tracked edits and untracked files. **Edited tracked files** protects only tracked edits. To keep ignored files like `.env` choose **Any local files**. Even protected worktrees can lose ignored `node_modules` and, except under **Any local files**, tagged caches. Reinstall dependencies manually.
+- **Jujutsu**: The same rules apply to JJ workspaces. Cleanup keeps a workspace if forgetting it would drop commits that no bookmark keeps.
 - Sending another message recreates a removed worktree on its branch or commit. **Scratch files have no Git recovery.** Inactivity and settlement rules also apply to scratch folders unless they contain a repository or enabled scheduled task.
 
 ## Keep the default branch current

@@ -300,6 +300,7 @@ export const make = Effect.gen(function* () {
       environmentName: true,
       projectCloneTracking: true,
       projectOrganization: true,
+      jujutsuWorkflows: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,
       base64FileTransfer: true,
