@@ -260,7 +260,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       }),
     ),
     pullRequestServiceTestLayer({
-      addressedProject: () => Effect.succeed(project),
+      addressedProject: (id) =>
+        Effect.succeed((options.projects ?? (project ? [project] : [])).find((p) => p.id === id)),
       ...options.pullRequests,
     }),
     gitManagerTestLayer({
@@ -1355,6 +1356,75 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         // Nothing re-ran, or the watch has no answer to clear.
         expect(yield* rerun(false, false)).toEqual([]);
         expect(yield* rerun(undefined, true)).toEqual([]);
+      }),
+    );
+
+    it.effect(
+      "rejects cross-project creation without a head, project or full access before pushing",
+      () =>
+        Effect.gen(function* () {
+          const other = { ...makeProject(), id: ProjectId.make("other") };
+          for (const [runtimeMode, projectId, head] of [
+            ["full-access", other.id, undefined],
+            ["full-access", ProjectId.make("missing"), "fix"],
+            ["auto-accept-edits", other.id, "fix"],
+          ] as const) {
+            const harness = yield* makeHarness({
+              thread: { ...makeThread([]), runtimeMode },
+              projects: [makeProject(), other],
+              git: { createPullRequest: () => Effect.die("unexpected push") },
+            });
+            yield* harness
+              .call("pull_request_create", {
+                projectId,
+                ...(head ? { head } : {}),
+                title: "Fix",
+                body: "Fix.",
+              })
+              .pipe(Effect.flip);
+            expect(yield* Ref.get(harness.commands)).toEqual([]);
+          }
+        }),
+    );
+
+    it.effect("opens an explicit head in another project and links it to the calling thread", () =>
+      Effect.gen(function* () {
+        const other = {
+          ...makeProject(),
+          id: ProjectId.make("other"),
+          workspaceRoot: "/workspace/other",
+        };
+        const harness = yield* makeHarness({
+          thread: { ...makeThread([]), worktreePath: "/workspace/worktree" },
+          projects: [makeProject(), other],
+          git: {
+            createPullRequest: (input) =>
+              Effect.sync(() => {
+                expect(input).toMatchObject({
+                  cwd: other.workspaceRoot,
+                  projectId: other.id,
+                  headBranch: "fix",
+                });
+                return {
+                  status: "created" as const,
+                  url: "https://github.com/acme/other/pull/42",
+                  number: 42,
+                  baseBranch: "main",
+                  headBranch: "fix",
+                  title: input.title,
+                };
+              }),
+          },
+        });
+        yield* harness.call("pull_request_create", {
+          projectId: other.id,
+          head: "fix",
+          title: "Fix",
+          body: "Fix.",
+        });
+        expect(yield* Ref.get(harness.commands)).toMatchObject([
+          { type: "thread.pull-request.link", repository: "acme/other", number: 42 },
+        ]);
       }),
     );
 

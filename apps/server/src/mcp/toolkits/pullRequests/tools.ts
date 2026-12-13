@@ -5,6 +5,7 @@ import {
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   PositiveInt,
+  ProjectId,
   PullRequestCheck,
   PullRequestCommentKind,
   PullRequestChecksState,
@@ -812,6 +813,10 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId).annotate({
+      description:
+        "For another registered repository, pass its project ID from t3_project_list and an explicit head. Requires full access.",
+    }),
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,

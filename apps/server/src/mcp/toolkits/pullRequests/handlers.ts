@@ -488,7 +488,7 @@ const make = Effect.gen(function* () {
   });
 
   const projectOf = (
-    thread: OrchestrationV2ThreadShell,
+    thread: Pick<OrchestrationV2ThreadShell, "projectId">,
     Failure:
       | typeof PullRequestLinkFailedError
       | typeof PullRequestUnlinkFailedError
@@ -1389,13 +1389,24 @@ const make = Effect.gen(function* () {
         const thread = yield* requireThread(PullRequestForgeError, undefined, false).pipe(
           Effect.mapError(projectUnreadable),
         );
-        const project = yield* projectOf(thread, PullRequestForgeError).pipe(
+        const projectId = input.projectId ?? thread.projectId;
+        const crossProject = projectId !== thread.projectId;
+        const fullAccess =
+          TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) ===
+          "permitted";
+        if (crossProject && (!fullAccess || input.head === undefined)) {
+          return yield* new PullRequestForgeError({
+            detail:
+              "Opening a PR in another project requires full access and an explicit head branch. Nothing was pushed.",
+          });
+        }
+        const project = yield* projectOf({ projectId }, PullRequestForgeError).pipe(
           Effect.mapError(projectUnreadable),
         );
         if (project === undefined) {
-          return yield* new PullRequestProjectNotFoundError({ repository: "" });
+          return yield* new PullRequestProjectNotFoundError({ repository: projectId });
         }
-        const cwd = yield* pullRequestCwd(thread, project);
+        const cwd = crossProject ? project.workspaceRoot : yield* pullRequestCwd(thread, project);
         const create = (
           pushHooks?: Parameters<
             GitManager.GitManager["Service"]["createPullRequest"]
@@ -1425,9 +1436,6 @@ const make = Effect.gen(function* () {
             );
         // The repository's push hooks are its owner's code. Below Full access the agent's own
         // commands wait for a person, so these do too: by the rule a worktree's commands follow.
-        const fullAccess =
-          TaskFolders.projectCommandsForAgent(thread.linkOrigin, thread, maxRuntimeMode) ===
-          "permitted";
         let hooksSkipped = false;
         const createOnceApproved = Effect.gen(function* () {
           // A client asked by the last call's answer is back with the reply. It is read before
