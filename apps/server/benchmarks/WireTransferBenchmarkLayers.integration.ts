@@ -45,6 +45,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
+import * as LocalConnections from "../src/connections/LocalConnections.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
@@ -219,6 +220,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   const stageHarness = Layer.mergeAll(
     ServerSecretStore.layer,
+    Layer.mock(LocalConnections.LocalConnections)({ available: false }),
     ProviderReplayHarness.layerWithRegistry(
       { name: `wire-benchmark-${input.mode}` },
       ProviderAdapterRegistry.layerFromAdapters([]),

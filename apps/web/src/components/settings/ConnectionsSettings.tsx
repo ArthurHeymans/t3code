@@ -3,6 +3,7 @@ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
+import { LocalConnectionSharing } from "./LocalConnectionSharing";
 import { ChevronRightIcon, EllipsisIcon, PencilIcon, PinIcon, PinOffIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Fragment, type ReactNode, useState } from "react";
@@ -1314,6 +1315,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       : undefined);
   const primarySettings = (
     <>
+      <LocalConnectionSharing />
       {accessEnvironmentPicker}
       {renameDialog}
       {accessEnvironmentId !== null ? (

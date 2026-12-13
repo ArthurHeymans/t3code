@@ -1,8 +1,10 @@
 import {
   AgentToolsListError,
   GitCommandError,
+  LocalConnectionsError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
+import * as LocalConnections from "./connections/LocalConnections.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -1236,6 +1238,9 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
+  WS_METHODS.localConnectionsGet,
+  WS_METHODS.localConnectionsResolve,
+  WS_METHODS.localConnectionsSubscribe,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2244,10 +2249,24 @@ export const layerServerConfigWsRpc = (options: {
   readonly settingsClient: ServerSettings.SettingsClient;
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly localCatalogRequest?: boolean | undefined;
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const { currentSession, settingsClient, directFileAttachments } = options;
+      const {
+        currentSession,
+        settingsClient,
+        directFileAttachments,
+        localCatalogRequest = false,
+      } = options;
+      const localConnections = yield* LocalConnections.LocalConnections;
+      const localCatalogGuard = localCatalogRequest
+        ? Effect.void
+        : Effect.fail(
+            new LocalConnectionsError({
+              message: "Connection sharing requires a local connection.",
+            }),
+          );
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
@@ -2355,6 +2374,7 @@ export const layerServerConfigWsRpc = (options: {
         });
 
         return {
+          localConnections: localCatalogRequest && localConnections.available,
           environment:
             directFileAttachments && environment.capabilities.fileAttachments !== undefined
               ? {
@@ -2485,6 +2505,12 @@ export const layerServerConfigWsRpc = (options: {
           Effect.fnUntraced(function* (rule) {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
+        [WS_METHODS.localConnectionsGet]: () =>
+          localCatalogGuard.pipe(Effect.andThen(localConnections.snapshot)),
+        [WS_METHODS.localConnectionsResolve]: ({ environmentId }) =>
+          localCatalogGuard.pipe(Effect.andThen(localConnections.resolve(environmentId))),
+        [WS_METHODS.localConnectionsSubscribe]: () =>
+          Stream.unwrap(localCatalogGuard.pipe(Effect.as(localConnections.changes))),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -3335,12 +3361,14 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  localCatalogRequest = false,
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
       directFileAttachments,
+      localCatalogRequest,
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(currentSession.sessionId),
@@ -5049,6 +5077,7 @@ export interface WsConnectionContext {
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly localCatalogRequest?: boolean | undefined;
   readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
 }
 
@@ -5080,6 +5109,7 @@ export const makeWsRoute = <E, R>(
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sessions = yield* SessionStore.SessionStore;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const localCatalogConfig = yield* ServerConfig.ServerConfig;
       const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
           failEnvironmentAuthInvalid(
@@ -5132,6 +5162,10 @@ export const makeWsRoute = <E, R>(
               ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
             }
           : undefined,
+        localCatalogRequest: LocalConnections.isLocalConnectionsRequest(
+          request,
+          localCatalogConfig.devUrl,
+        ),
         middleware,
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
@@ -5211,6 +5245,7 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
+                  connection.localCatalogRequest,
                 ),
               ),
             ).pipe(
