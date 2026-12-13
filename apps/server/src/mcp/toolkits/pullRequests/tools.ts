@@ -1,4 +1,9 @@
-import { PositiveInt, TrimmedNonEmptyString, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { GitCommandFailureReason, GitManagerFailureReason } from "@t3tools/contracts/git";
 import {
   OrchestratorMcpEnvironmentTarget,
@@ -865,6 +870,10 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     "Push this thread's branch, or `head`, then open and link its PR or return its open PR. First check `head` out in a worktree.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId).annotate({
+      description:
+        "For another registered repository, pass its project ID from t3_project_list and an explicit head. Requires full access.",
+    }),
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
