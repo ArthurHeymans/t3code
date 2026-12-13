@@ -13,6 +13,11 @@ import {
   AgentToolsListInput,
 } from "./agentTools.ts";
 import {
+  LocalConnectionsSnapshot,
+  LocalConnectionSecret,
+  LocalConnectionsError,
+} from "./localConnections.ts";
+import {
   McpAppCallToolInput,
   McpAppCallToolResult,
   McpAppReadResourceInput,
@@ -653,6 +658,9 @@ export const WS_METHODS = {
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
+  localConnectionsGet: "localConnections.get",
+  localConnectionsResolve: "localConnections.resolve",
+  localConnectionsSubscribe: "localConnections.subscribe",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
   toolsAgentMcpServers: "tools.agentMcpServers",
@@ -847,6 +855,23 @@ const WsServerProbeRpc = Rpc.make(WS_METHODS.serverProbe, {
     serverTime: Schema.optionalKey(IsoDateTime),
   }),
   error: EnvironmentAuthorizationError,
+});
+
+const WsLocalConnectionsGetRpc = Rpc.make(WS_METHODS.localConnectionsGet, {
+  payload: Schema.Struct({}),
+  success: LocalConnectionsSnapshot,
+  error: Schema.Union([LocalConnectionsError, EnvironmentAuthorizationError]),
+});
+const WsLocalConnectionsResolveRpc = Rpc.make(WS_METHODS.localConnectionsResolve, {
+  payload: Schema.Struct({ environmentId: Schema.String }),
+  success: LocalConnectionSecret,
+  error: Schema.Union([LocalConnectionsError, EnvironmentAuthorizationError]),
+});
+const WsLocalConnectionsSubscribeRpc = Rpc.make(WS_METHODS.localConnectionsSubscribe, {
+  payload: Schema.Struct({}),
+  success: LocalConnectionsSnapshot,
+  stream: true,
+  error: Schema.Union([LocalConnectionsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerGetConfigRpc = Rpc.make(WS_METHODS.serverGetConfig, {
@@ -2832,6 +2857,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsGuestShareListRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
+  WsLocalConnectionsGetRpc,
+  WsLocalConnectionsResolveRpc,
+  WsLocalConnectionsSubscribeRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
   WsToolsAgentMcpServersRpc,

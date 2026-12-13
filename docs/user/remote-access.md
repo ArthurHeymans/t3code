@@ -83,6 +83,20 @@ The original becomes read-only. Recent messages travel with the thread. Recreate
 - **No project** allows 10,000 entries and 50 MiB. Ignored files, `.env` variants and `node_modules` stay behind. Links, nested repositories, special files and incompatible names can block transfer.
 - Subagent threads stay behind. Check the report for leftover work and `t3code/moved/…` branches. If limited by the link, open the destination and choose **Make it a normal thread** to lift those restrictions.
 
+## Sharing connections with local clients
+
+Connect to your local primary server through `localhost` or `127.0.0.1`, then enable
+**Settings → Connections → Share connections with local clients** to let clients
+such as Emacs discover and use your saved bearer connections. This explicitly
+copies enabled connections and their tokens to that local server, encrypted at rest. Relay credentials and the
+primary connection are excluded. Local clients need administrator read access.
+
+Changes sync while sharing is enabled. Switching sharing off clears the shared
+copy and disconnects attached clients without forgetting your browser connections.
+The server can still listen on `0.0.0.0` or `::` for other devices; sharing is
+restricted to local administrator connections and is unavailable from remote or
+tunnel origins.
+
 ## Manage or revoke access
 
 In **Settings → Sharing & access** filter to the intended host first. Changes can affect every displayed environment. Revoke unused links and each session for a lost device. **Sign out all other clients** also ends unused pairing links and incoming machine links.

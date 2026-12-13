@@ -144,6 +144,9 @@ import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as ServerConfig from "./config.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as LocalConnections from "./connections/LocalConnections.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
@@ -489,6 +492,7 @@ const makeLayerConfigSources = () => {
   return Layer.mergeAll(
     SecretResolver.layer,
     EnvironmentAuth.layer,
+    LocalConnections.layer,
     overrideService(ExternalLauncher.ExternalLauncher, {
       resolveAvailableEditors: () => Effect.succeed([]),
       resolveSettledAvailableEditors: () => Effect.succeed([]),
@@ -1691,6 +1695,8 @@ const serveWebSocketRoute = (subject: string) =>
           }),
         ),
         Layer.provide(services),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-ws-route-" })),
+        Layer.provide(NodeServices.layer),
       ),
     );
     const server = Context.get(context, HttpServer.HttpServer);

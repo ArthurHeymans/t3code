@@ -61,6 +61,7 @@ import {
   type GitRunStackedActionResult,
 } from "@t3tools/contracts/git";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { LocalConnectionsError } from "@t3tools/contracts/localConnections";
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
@@ -178,6 +179,7 @@ import * as RpcServer from "effect/rpc/RpcServer";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as LocalConnections from "./connections/LocalConnections.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -1297,6 +1299,9 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
+  WS_METHODS.localConnectionsGet,
+  WS_METHODS.localConnectionsResolve,
+  WS_METHODS.localConnectionsSubscribe,
 ] as const;
 export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_TAGS);
 
@@ -2301,10 +2306,24 @@ export const layerServerConfigWsRpc = (options: {
   readonly settingsClient: ServerSettings.SettingsClient;
   /** A direct connection can upload files above the usual limit. */
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly localCatalogRequest?: boolean | undefined;
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const { currentSession, settingsClient, directFileAttachments } = options;
+      const {
+        currentSession,
+        settingsClient,
+        directFileAttachments,
+        localCatalogRequest = false,
+      } = options;
+      const localConnections = yield* LocalConnections.LocalConnections;
+      const localCatalogGuard = localCatalogRequest
+        ? Effect.void
+        : Effect.fail(
+            new LocalConnectionsError({
+              message: "Connection sharing requires a local connection.",
+            }),
+          );
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
       const keybindings = yield* Keybindings.Keybindings;
@@ -2425,6 +2444,7 @@ export const layerServerConfigWsRpc = (options: {
         });
 
         return {
+          localConnections: localCatalogRequest && localConnections.available,
           environment:
             directFileAttachments && environment.capabilities.fileAttachments !== undefined
               ? {
@@ -2555,6 +2575,12 @@ export const layerServerConfigWsRpc = (options: {
           Effect.fnUntraced(function* (rule) {
             return compactKeybindingsResult(yield* keybindings.removeKeybindingRule(rule), rule);
           }),
+        [WS_METHODS.localConnectionsGet]: () =>
+          localCatalogGuard.pipe(Effect.andThen(localConnections.snapshot)),
+        [WS_METHODS.localConnectionsResolve]: ({ environmentId }) =>
+          localCatalogGuard.pipe(Effect.andThen(localConnections.resolve(environmentId))),
+        [WS_METHODS.localConnectionsSubscribe]: () =>
+          Stream.unwrap(localCatalogGuard.pipe(Effect.as(localConnections.changes))),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -3443,12 +3469,14 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
+  localCatalogRequest = false,
 ) =>
   Layer.mergeAll(
     layerServerConfigWsRpc({
       currentSession,
       settingsClient,
       directFileAttachments,
+      localCatalogRequest,
     }),
     layerServerLifecycleAndTelemetryWsRpc(currentSession.sessionId),
     layerAuthAccessWsRpc(currentSession.sessionId),
@@ -5180,6 +5208,7 @@ export interface WsConnectionContext {
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
+  readonly localCatalogRequest?: boolean | undefined;
   readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
 }
 
@@ -5211,6 +5240,7 @@ export const makeWsRoute = <E, R>(
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sessions = yield* SessionStore.SessionStore;
       const analytics = yield* AnalyticsService.AnalyticsService;
+      const localCatalogConfig = yield* ServerConfig.ServerConfig;
       const session = yield* serverAuth.authenticateWebSocketUpgrade(request, "rpc").pipe(
         Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
           failEnvironmentAuthInvalid(
@@ -5263,6 +5293,10 @@ export const makeWsRoute = <E, R>(
               ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
             }
           : undefined,
+        localCatalogRequest: LocalConnections.isLocalConnectionsRequest(
+          request,
+          localCatalogConfig.devUrl,
+        ),
         middleware,
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
@@ -5343,6 +5377,7 @@ export const layer = Layer.unwrap(
                   reportProfiles,
                   connection.settingsClient,
                   connection.directFileAttachments,
+                  connection.localCatalogRequest,
                 ),
               ),
             ).pipe(
