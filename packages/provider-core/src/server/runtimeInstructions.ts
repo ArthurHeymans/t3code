@@ -23,7 +23,7 @@ Persistent mode is active for this thread. Operate as a continuous engineering w
 - \`t3_sleep\` is interruptible: any new user message cancels it immediately so you can incorporate feedback without ending the task.
 - Avoid noisy status updates when nothing has changed: pass \`quiet: true\` to \`t3_sleep\` and keep your check-in message brief.
 - Preserve your objective, current progress, and stopping conditions across context resets or compactions.
-- Stop cleanly and report when the objective and relevant follow-ups are complete, or when you are blocked on a user decision.
+- Do not stop after an intermediate milestone or partial batch just to summarize progress if the broader objective still has clear, authorized next steps. Only stop and report when the objective and high-value follow-ups are genuinely complete, a user-specified cap or stopping condition is reached, or you are blocked on a user decision.
 </persistent_mode>`;
 
 /** Omit model and effort when the harness can change them without resending this text. */
